@@ -150,6 +150,21 @@ test("quality: a silent source and thin history raise amber or red; the overall 
   s.close();
 });
 
+test("quality: a newly added paper with no story yet waits for its first fetch and is not counted as gone quiet", () => {
+  const s = new Store(":memory:"), now = Date.now();
+  const cl = [];
+  for (let i = 0; i < 40; i++) cl.push({ title: `Story ${i} about things`, url: `https://y/${i}`, publishedAt: now - (i + 1) * HOUR, articles: [{ title: `Story ${i}`, outlet: "Mint", publication: "Mint", url: `https://y/${i}a` }] });
+  cl.push({ title: "Old one about stuff", url: "https://y/old", publishedAt: now - 60 * HOUR, articles: [{ title: "Old one", outlet: "NDTV", publication: "NDTV", url: "https://y/olda" }] });
+  s.upsertClusters(cl);
+  const q = qualityReport({ store: s, cfg, sources, items: [], analysis: { history: { hours: 200 } }, topicRows: [], now });
+  const never = q.sources.filter((x) => x.awaitingFirstFetch);
+  assert.ok(never.length > 0, "papers never collected are marked as waiting");
+  assert.ok(never.every((x) => !x.silent && !x.severe));
+  assert.ok(q.sources.find((x) => x.name === "NDTV").silent, "a paper that was collected before and stopped is still flagged");
+  assert.equal(q.checks.find((c) => c.key === "silentSources").value, q.sources.filter((x) => x.silent).length);
+  s.close();
+});
+
 test("db: audit verdicts and second opinions are stored; accuracy counts only judged ones", () => {
   const s = new Store(":memory:");
   s.upsertClusters([{ title: "t", url: "u", publishedAt: Date.now(), articles: [{ title: "t", outlet: "Mint", publication: "Mint", url: "ua" }] }]);

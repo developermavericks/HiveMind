@@ -108,8 +108,12 @@ export function qualityReport({ store, cfg, sources, items, analysis, topicRows 
   const since = now - 7 * 24 * HOUR, byPub = new Map();
   for (const r of store.db.prepare("SELECT publication, published_at FROM articles WHERE published_at >= ? ORDER BY published_at").all(since)) (byPub.get(r.publication) ?? byPub.set(r.publication, []).get(r.publication)).push(r.published_at);
   const lim = q.silentSourceHours ?? { amber: 6, red: 18, multiple: 3 }, srcRows = [];
+  const everSeen = store.db.prepare("SELECT 1 FROM articles WHERE publication = ? LIMIT 1");
   for (const s of sources.list) {
     const ts = byPub.get(s.name) ?? [], last = ts.length ? ts[ts.length - 1] : null, gaps = [];
+    // A newly added paper that no collection has returned yet is "waiting for its first fetch", not "gone quiet":
+    // it must not push data quality to red (which holds back every write-now) before the next scheduled run.
+    if (!ts.length && !everSeen.get(s.name)) { srcRows.push({ name: s.name, lastSeen: null, hoursSilent: null, typicalGapHours: 0, silent: false, severe: false, awaitingFirstFetch: true }); continue; }
     for (let i = 1; i < ts.length; i++) gaps.push((ts[i] - ts[i - 1]) / HOUR);
     const typical = median(gaps), p90 = gaps.length ? [...gaps].sort((x, y) => x - y)[Math.floor(0.9 * (gaps.length - 1))] : 0, silentFor = last ? (now - last) / HOUR : null;
     // Official feeds (and any source with too few items to read a rhythm from) publish in bursts, so only a day or more of silence counts.
