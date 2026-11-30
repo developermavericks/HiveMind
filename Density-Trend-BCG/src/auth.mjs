@@ -929,8 +929,26 @@ Check the client before approving; the person will only see that client's data.`
       return send(res, 200, { ok: true });
     }
     if (action === "approve" || action === "enable") {
+      const wasPending = target.status === "pending";
       db.prepare("UPDATE users SET status = 'active', failed_count = 0, locked_until = NULL WHERE id = ?").run(target.id); emailFails.delete(target.email);
-      audit(action, target.email, clientIp(req), `by ${u.email}`); return send(res, 200, { ok: true });
+      audit(action, target.email, clientIp(req), `by ${u.email}`);
+      if (action === "approve" && wasPending) {
+        const host = String(req.headers.host || "").replace(/[^\w.:-]/g, "");
+        const loginUrl = host ? `${isHttps(req) ? "https" : "http"}://${host}/login` : "";
+        const contact = supportEmail();
+        const text = `Hello ${target.name || "there"},\n\nYour HiveMind account (${target.email}) has been approved by the administrator. You can now sign in and access your dashboard.${loginUrl ? `\n\nSign in here: ${loginUrl}` : ""}${contact ? `\n\nIf you have any questions, contact: ${contact}` : ""}\n\nBest regards,\nHiveMind Support`;
+        const html = `<div style="font-family:sans-serif;max-width:560px;margin:auto;padding:24px;border:1px solid #e2e8f0;border-radius:8px">
+          <h2 style="color:#0f172a">Your HiveMind account is approved</h2>
+          <p>Hello <strong>${htmlEsc(target.name || "there")}</strong>,</p>
+          <p>Your HiveMind account (<strong>${htmlEsc(target.email)}</strong>) has been approved by the administrator. You can now sign in and access your dashboard.</p>
+          ${loginUrl ? `<p style="margin:24px 0"><a href="${htmlEsc(loginUrl)}" style="background:#2563eb;color:#fff;text-decoration:none;padding:12px 20px;border-radius:6px;font-weight:600;display:inline-block">Open HiveMind</a></p>` : ""}
+          ${contact ? `<p style="color:#64748b;font-size:12px;margin-top:20px">Need help? Contact: <a href="mailto:${htmlEsc(contact)}">${htmlEsc(contact)}</a></p>` : ""}
+        </div>`;
+        sendEmail({ to: target.email, subject: "HiveMind · Your account has been approved", text, html }).catch((err) => {
+          log(`approval email to ${target.email} failed: ${err.message}`);
+        });
+      }
+      return send(res, 200, { ok: true });
     }
     if (action === "disable") {
       if (self) return send(res, 400, { error: "You can't disable your own account." });
