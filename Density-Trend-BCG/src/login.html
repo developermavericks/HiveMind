@@ -6,7 +6,7 @@
 <meta name="color-scheme" content="light dark">
 <title>Sign in · HiveMind</title>
 <link rel="icon" type="image/png" href="/ui/logo.png">
-<link rel="stylesheet" href="/ui/login.css?v=20261130a">
+<link rel="stylesheet" href="/ui/login.css?v=20261130c">
 </head>
 <body class="intro">
 <!-- The intro video plays once, silently (browsers only autoplay muted video), with the sign-in card hidden; when it ends login.js fades the card in over its last frame.
@@ -31,6 +31,7 @@
       <label class="field" id="f-client" hidden>
         <span>Your client</span>
         <input id="client" name="organization" type="text" autocomplete="organization" maxlength="60" placeholder="Enter your client name">
+        <span class="field-note" style="font-weight:400">You can't change your client name later.</span>
       </label>
       <label class="field" id="f-email">
         <span>Email</span>
@@ -70,6 +71,6 @@
   </section>
   <p class="legal">HiveMind · Editorial intelligence</p>
 </main>
-<script src="/ui/login.js?v=20261130b"></script>
+<script src="/ui/login.js?v=20261130c"></script>
 </body>
 </html>
