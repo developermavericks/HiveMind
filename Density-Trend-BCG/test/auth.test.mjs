@@ -50,16 +50,22 @@ test("auth: first account is the admin, later ones wait for approval, and the wh
     const s1 = await (await t.call("POST", "/api/auth/signup", { name: "Ada Admin", email: "Ada@X.com", password: PW })).json();
     assert.deepEqual([s1.status, s1.first], ["active", true]);
     assert.equal((await (await t.call("GET", "/api/auth/state")).json()).setup, false);
-    // second sign-up is pending and cannot log in, even with the right password
+    // second sign-up is pending and can log in (waiting screen on UI), but data APIs return 403
     const s2 = await (await t.call("POST", "/api/auth/signup", { name: "Bob Member", email: "bob@x.com", password: PW, client: "BCG" })).json();
     assert.deepEqual([s2.status, s2.first], ["pending", false]);
     const pend = await t.call("POST", "/api/auth/login", { email: "bob@x.com", password: PW });
-    assert.equal(pend.status, 403); assert.equal((await pend.json()).status, "pending");
-    // wrong password and unknown email give the same message
+    assert.equal(pend.status, 200);
+    const pendC = t.cookieOf(pend);
+    assert.equal((await (await t.call("GET", "/api/auth/me", undefined, pendC)).json()).user.status, "pending");
+    const pendApi = await t.call("GET", "/api/status", undefined, pendC);
+    assert.equal(pendApi.status, 403);
+    assert.equal((await pendApi.json()).code, "pending_approval");
+    // wrong password gives 401; unknown email gives 404 with code not_registered
     const w1 = await t.call("POST", "/api/auth/login", { email: "ada@x.com", password: "wrong-password-1" });
     const w2 = await t.call("POST", "/api/auth/login", { email: "ghost@x.com", password: "wrong-password-1" });
-    assert.equal(w1.status, 401); assert.equal(w2.status, 401);
-    assert.equal((await w1.json()).error, (await w2.json()).error);
+    assert.equal(w1.status, 401);
+    assert.equal(w2.status, 404);
+    assert.equal((await w2.json()).code, "not_registered");
     // admin logs in; cookie flags
     const li = await t.call("POST", "/api/auth/login", { email: "ada@x.com", password: PW });
     assert.equal(li.status, 200);
@@ -139,7 +145,7 @@ test("auth: the gate - no cookie means 401 on the API, a redirect on the page, a
     const home = await t.call("GET", "/");
     assert.equal(home.status, 302); assert.equal(home.headers.get("location"), "/login");
     const page = await t.call("GET", "/login");
-    assert.equal(page.status, 200); assert.match(await page.text(), /<script src="\/ui\/login\.js">/);
+    assert.equal(page.status, 200); assert.match(await page.text(), /<script src="\/ui\/login\.js/);
     for (const a of ["/ui/login.css", "/ui/login.js", "/ui/logo.png"]) assert.equal((await t.call("GET", a)).status, 200, a);
     assert.equal((await t.call("GET", "/ui/app.js")).status, 401); // the dashboard's own code needs a session
     // signed in: the page loads and /login bounces back to it
@@ -270,4 +276,156 @@ test("auth: forgot password only emails the link, and the new password must diff
     assert.equal((await t.call("POST", "/api/auth/password", { current: "a brand new passphrase 7", next: "third fresh passphrase 9" }, c)).status, 200);
     assert.equal((await t.call("POST", "/api/auth/login", { email: "ada@x.com", password: "third fresh passphrase 9" })).status, 200);
   } finally { t.close(); }
+});
+
+test("auth: approved member with an unknown client = 403 client_not_configured and never BCG data", async () => {
+  const t = await boot();
+  try {
+    await t.call("POST", "/api/auth/signup", { name: "Ada Admin", email: "ada@x.com", password: PW });
+    const adminC = t.cookieOf(await t.call("POST", "/api/auth/login", { email: "ada@x.com", password: PW }));
+
+    await t.call("POST", "/api/auth/signup", { name: "Charlie Unknown", email: "charlie@x.com", password: PW, client: "Acme Corp" });
+    const list = (await (await t.call("GET", "/api/users", undefined, adminC)).json()).users;
+    const charlie = list.find((u) => u.email === "charlie@x.com");
+    assert.ok(charlie);
+    assert.equal(charlie.clientRequested, "Acme Corp");
+
+    assert.equal((await t.call("POST", "/api/users/approve", { id: charlie.id }, adminC)).status, 200);
+
+    const cl = await t.call("POST", "/api/auth/login", { email: "charlie@x.com", password: PW });
+    assert.equal(cl.status, 200);
+    const charlieC = t.cookieOf(cl);
+
+    const me = (await (await t.call("GET", "/api/auth/me", undefined, charlieC)).json()).user;
+    assert.equal(me.status, "active");
+    assert.equal(me.clientConfigured, false);
+
+    const st = await t.call("GET", "/api/status", undefined, charlieC);
+    assert.equal(st.status, 403);
+    assert.equal((await st.json()).code, "client_not_configured");
+
+    const ov = await t.call("GET", "/api/overview", undefined, charlieC);
+    assert.equal(ov.status, 403);
+    assert.equal((await ov.json()).code, "client_not_configured");
+  } finally { t.close(); }
+});
+
+test("auth: forgot password works for pending accounts", async () => {
+  const t = await boot();
+  try {
+    await t.call("POST", "/api/auth/signup", { name: "Ada Admin", email: "ada@x.com", password: PW });
+    await t.call("POST", "/api/auth/signup", { name: "Pending Dan", email: "dan@x.com", password: PW, client: "BCG" });
+
+    const f = await t.call("POST", "/api/auth/forgot-password", { email: "dan@x.com" });
+    assert.equal(f.status, 200);
+
+    const { DatabaseSync } = await import("node:sqlite");
+    const { createHash } = await import("node:crypto");
+    const db = new DatabaseSync(join(t.root, "data", "hivemind.db"));
+    const token = "b".repeat(48);
+    db.prepare("UPDATE password_resets SET token_hash = ? WHERE email = ? AND used = 0").run(createHash("sha256").update(token).digest("hex"), "dan@x.com");
+    db.close();
+
+    const r = await t.call("POST", "/api/auth/reset-password", { token, password: "a fresh new password 123" });
+    assert.equal(r.status, 200);
+
+    const li = await t.call("POST", "/api/auth/login", { email: "dan@x.com", password: "a fresh new password 123" });
+    assert.equal(li.status, 200);
+    const danC = t.cookieOf(li);
+    assert.equal((await (await t.call("GET", "/api/auth/me", undefined, danC)).json()).user.status, "pending");
+  } finally { t.close(); }
+});
+
+test("auth: Google sign-in complete creates a pending user", async () => {
+  const origClientId = process.env.GOOGLE_CLIENT_ID;
+  const origClientSecret = process.env.GOOGLE_CLIENT_SECRET;
+  process.env.GOOGLE_CLIENT_ID = "mock-client-id";
+  process.env.GOOGLE_CLIENT_SECRET = "mock-client-secret";
+
+  const realFetch = globalThis.fetch;
+  globalThis.fetch = async (url, opts) => {
+    if (typeof url === "string" && url.includes("oauth2.googleapis.com/token")) {
+      const claims = {
+        iss: "https://accounts.google.com",
+        aud: "mock-client-id",
+        email: "google-pending@example.com",
+        email_verified: true,
+        name: "Google Pending User",
+        exp: Math.floor(Date.now() / 1000) + 3600
+      };
+      const id_token = "mockHeader." + Buffer.from(JSON.stringify(claims)).toString("base64url") + ".mockSig";
+      return new Response(JSON.stringify({ id_token }), { status: 200, headers: { "content-type": "application/json" } });
+    }
+    return realFetch(url, opts);
+  };
+
+  const t = await boot();
+  try {
+    await t.call("POST", "/api/auth/signup", { name: "Ada Admin", email: "ada@x.com", password: PW });
+
+    const startRes = await t.call("GET", "/api/auth/google/start");
+    assert.equal(startRes.status, 302);
+    const loc = new URL(startRes.headers.get("location"));
+    const state = loc.searchParams.get("state");
+    const stateCookie = (startRes.headers.get("set-cookie") || "").split(";")[0];
+
+    const cbRes = await t.call("GET", `/api/auth/google/callback?state=${state}&code=mock-code`, undefined, stateCookie);
+    assert.equal(cbRes.status, 200);
+    const signCookie = (cbRes.headers.get("set-cookie") || "").split(";")[0];
+    assert.match(signCookie, /^hm_gsign=/);
+
+    const pendRes = await t.call("GET", "/api/auth/google/pending", undefined, signCookie);
+    assert.equal(pendRes.status, 200);
+    const pendInfo = await pendRes.json();
+    assert.equal(pendInfo.email, "google-pending@example.com");
+
+    const compRes = await t.call("POST", "/api/auth/google/complete", { client: "BCG" }, signCookie);
+    assert.equal(compRes.status, 200);
+    const compCookie = t.cookieOf(compRes);
+    assert.ok(compCookie);
+
+    const meRes = await t.call("GET", "/api/auth/me", undefined, compCookie);
+    assert.equal(meRes.status, 200);
+    const me = (await meRes.json()).user;
+    assert.equal(me.email, "google-pending@example.com");
+    assert.equal(me.status, "pending");
+    assert.equal(me.role, "member");
+
+    const stRes = await t.call("GET", "/api/status", undefined, compCookie);
+    assert.equal(stRes.status, 403);
+    assert.equal((await stRes.json()).code, "pending_approval");
+  } finally {
+    globalThis.fetch = realFetch;
+    process.env.GOOGLE_CLIENT_ID = origClientId || "";
+    process.env.GOOGLE_CLIENT_SECRET = origClientSecret || "";
+    t.close();
+  }
+});
+
+test("auth: reminders pick only pending users older than 4 h and repeat after 4 h", async () => {
+  const root = mkdtempSync(join(tmpdir(), "remind-"));
+  mkdirSync(join(root, "data"));
+  const { DatabaseSync } = await import("node:sqlite");
+  const { createAuth } = await import("../src/auth.mjs");
+  const db = new DatabaseSync(join(root, "data", "hivemind.db"));
+  const store = { db };
+  const auth = createAuth({ store, root });
+
+  const now = Date.now(), h = 3600e3;
+  db.prepare("INSERT INTO users (id, email, name, pw_hash, role, status, created_at) VALUES ('u0', 'admin@x.com', 'Admin', 'hash', 'admin', 'active', ?)").run(now - 10 * h);
+  db.prepare("INSERT INTO users (id, email, name, pw_hash, role, status, created_at) VALUES ('u1', 'fresh@x.com', 'Fresh', 'hash', 'member', 'pending', ?)").run(now - 1 * h);
+  db.prepare("INSERT INTO users (id, email, name, pw_hash, role, status, created_at) VALUES ('u2', 'due@x.com', 'Due', 'hash', 'member', 'pending', ?)").run(now - 5 * h);
+  db.prepare("INSERT INTO users (id, email, name, pw_hash, role, status, created_at, reminded_at) VALUES ('u3', 'recent@x.com', 'Recent', 'hash', 'member', 'pending', ?, ?)").run(now - 8 * h, now - 1 * h);
+  db.prepare("INSERT INTO users (id, email, name, pw_hash, role, status, created_at, reminded_at) VALUES ('u4', 'repeat@x.com', 'Repeat', 'hash', 'member', 'pending', ?, ?)").run(now - 10 * h, now - 5 * h);
+
+  auth.remindPending();
+
+  const getReminded = (id) => db.prepare("SELECT reminded_at FROM users WHERE id = ?").get(id)?.reminded_at;
+  assert.equal(getReminded("u1"), null, "fresh user (< 4h) should not be reminded");
+  assert.ok(getReminded("u2") >= now, "due user (> 4h) should be reminded");
+  assert.equal(getReminded("u3"), now - 1 * h, "user reminded 1h ago should not be reminded again");
+  assert.ok(getReminded("u4") >= now, "user reminded 5h ago should be reminded again");
+
+  auth.stop();
+  db.close();
 });

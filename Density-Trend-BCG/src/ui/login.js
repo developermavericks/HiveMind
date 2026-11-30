@@ -5,7 +5,8 @@
   const btnForgot = $("btn-forgot"), btnBack = $("btn-back-signin"), altAction = $("alt-action");
   const fName = $("f-name"), fEmail = $("f-email"), fPassword = $("f-password"), fConfirm = $("f-confirm"), confirmPw = $("confirm-password");
   
-  let mode = "signin", setup = false, busy = false, resetToken = "";
+  let mode = "signin", setup = false, busy = false, resetToken = "", google = false, gUser = null;
+  if (location.hash === "#/google-client") mode = "gclient"; // back from Google, first time: ask for the client
 
   // Check URL query and hash for password reset token
   const urlParams = new URLSearchParams(window.location.search);
@@ -63,16 +64,19 @@
     const up = mode === "signup";
     const isForgot = mode === "forgot";
     const isReset = mode === "reset";
+    const isG = mode === "gclient";
 
     fName.hidden = !up;
     const fClient = $("f-client");
-    if (fClient) fClient.hidden = !up || setup; // the administrator's own first account has no client
-    fEmail.hidden = isReset;
-    fPassword.hidden = isForgot;
+    if (fClient) fClient.hidden = !(up || isG) || setup; // the administrator's own first account has no client
+    fEmail.hidden = isReset || isG;
+    fPassword.hidden = isForgot || isG;
     fConfirm.hidden = !isReset;
     $("meter").hidden = !(up || isReset || setup);
-    if (btnForgot) btnForgot.hidden = (up || isForgot || isReset || setup);
+    if (btnForgot) btnForgot.hidden = (up || isForgot || isReset || setup || isG);
     if (altAction) altAction.hidden = !(isForgot || isReset);
+    const gBox = $("google-box");
+    if (gBox) gBox.hidden = !google || setup || isForgot || isReset || isG;
 
     pw.autocomplete = (up || isReset) ? "new-password" : "current-password";
     const pwLabel = fPassword.querySelector(".field-header span");
@@ -81,9 +85,14 @@
     
     $("tab-in").setAttribute("aria-selected", String(mode === "signin"));
     $("tab-up").setAttribute("aria-selected", String(up));
-    tabs.hidden = setup || isForgot || isReset;
+    tabs.hidden = setup || isForgot || isReset || isG;
 
-    if (setup) {
+    if (isG) {
+      $("title").textContent = "One more step";
+      $("sub").textContent = gUser ? `Signed in with Google as ${gUser.email}. Enter your client name to request access.` : "Enter your client name to request access.";
+      submit.textContent = "Request access";
+      $("foot").textContent = "Your request is reviewed by an administrator.";
+    } else if (setup) {
       $("title").textContent = "Create the administrator account";
       $("sub").textContent = "This is the first sign-in on this system. The account you create here manages everyone else.";
       submit.textContent = "Create administrator account";
@@ -100,7 +109,7 @@
       $("foot").textContent = "Use at least 10 characters with a mix of letters and numbers.";
     } else if (up) {
       $("title").textContent = "Request access";
-      $("sub").textContent = "Create your account. An administrator approves it before you can sign in.";
+      $("sub").textContent = "Create your account. An administrator approves it before you can use HiveMind.";
       submit.textContent = "Create account";
       $("foot").textContent = "Your request is reviewed by an administrator.";
     } else {
@@ -110,7 +119,7 @@
       $("foot").textContent = "Access is by invitation. New accounts are approved by an administrator.";
     }
 
-    document.title = (setup ? "Set up" : isForgot ? "Reset password" : isReset ? "New password" : up ? "Create account" : "Sign in") + " · HiveMind";
+    document.title = (isG ? "Request access" : setup ? "Set up" : isForgot ? "Reset password" : isReset ? "New password" : up ? "Create account" : "Sign in") + " · HiveMind";
     say("");
   }
 
@@ -172,6 +181,11 @@
       location.replace(dest);
       return;
     }
+    if (r.data.code === "not_registered") {
+      say(`${r.data.error.replace(/ Please sign up\.?$/, "")} <button type="button" class="text-link" id="go-signup">Sign up</button>`, false, true);
+      $("go-signup")?.addEventListener("click", () => { mode = "signup"; render(); $("name").focus(); });
+      return;
+    }
     say(r.data.error || "Could not sign in. Please try again.");
   }
 
@@ -184,6 +198,19 @@
     const name = $("name").value.trim();
     const client = $("client") ? $("client").value.trim() : "";
     const confirm = confirmPw ? confirmPw.value : "";
+
+    if (mode === "gclient") {
+      if (client.replace(/[^a-z0-9]/gi, "").length < 2) return say("Enter your client name.");
+      busy = true; submit.disabled = true; say(""); submit.textContent = "Please wait…";
+      try {
+        const r = await post("/api/auth/google/complete", { client });
+        if (r.ok) { location.replace("/"); return; }
+        say(r.data.error || "Could not create the account.");
+        if (r.data.code === "google_expired") { mode = "signin"; history.replaceState(null, "", "/login"); render(); say(r.data.error); }
+      } catch { say("Can't reach the server. Check your connection."); }
+      finally { busy = false; submit.disabled = false; if (submit.textContent === "Please wait…") submit.textContent = "Request access"; }
+      return;
+    }
 
     if (mode === "forgot") {
       if (!email) return say("Please enter your account email address.");
@@ -228,7 +255,7 @@
     const up = mode === "signup" || setup;
     if (!email || !password) return say("Enter your email and password.");
     if (up && !name) return say("Enter your full name.");
-    if (up && !setup && client.replace(/[^a-z0-9]/gi, "").length < 2) return say("Enter the client you belong to (for example BCG).");
+    if (up && !setup && client.replace(/[^a-z0-9]/gi, "").length < 2) return say("Enter your client name.");
 
     busy = true; submit.disabled = true; say("");
     const label = submit.textContent; submit.textContent = "Please wait…";
@@ -237,14 +264,8 @@
         const r = await post("/api/auth/signup", { name, email, password, client });
         if (!r.ok) {
           say(r.data.error || "Could not create the account.");
-        } else if (r.data.first) {
-          await login(email, password);
         } else {
-          mode = "signin";
-          setup = false;
-          render();
-          say("Request received. An administrator needs to approve your account before you can sign in.", true);
-          pw.value = "";
+          await login(email, password); // a new (waiting) account opens on the "waiting for approval" screen
         }
       } else {
         await login(email, password);
@@ -259,10 +280,16 @@
   (async () => {
     try {
       const r = await fetch("/api/auth/state", { credentials: "same-origin" });
-      if (r.ok) setup = !!(await r.json()).setup;
+      if (r.ok) { const st = await r.json(); setup = !!st.setup; google = !!st.google; }
     } catch { /* assume normal sign-in */ }
     if (setup) mode = "signup";
+    if (mode === "gclient") {
+      try { const g = await fetch("/api/auth/google/pending", { credentials: "same-origin" }); if (g.ok) gUser = await g.json(); else { mode = "signin"; history.replaceState(null, "", "/login"); } } catch { mode = "signin"; }
+    }
     render();
+    const gq = urlParams.get("google");
+    if (gq) { say(gq === "disabled" ? "This account is disabled. Contact the administrator." : "Google sign-in didn't finish. Please try again."); history.replaceState(null, "", "/login"); }
+    if (mode === "gclient") { $("client").focus(); return; }
     if (urlParams.get("reset") === "done") { say("Password updated. Sign in with your new password.", true); history.replaceState(null, "", "/login"); }
     if (mode === "reset") pw.focus();
     else $("email").focus();

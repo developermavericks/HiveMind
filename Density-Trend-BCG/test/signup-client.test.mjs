@@ -44,8 +44,13 @@ test("sign-up client: required, matched case-insensitively, still pending, shown
       assert.equal(r.status, 200, email);
       assert.equal((await r.json()).status, "pending", "still waits for approval: " + email);
     }
-    // a pending account cannot sign in
-    assert.equal((await t.call("POST", "/api/auth/login", { email: "b1@x.com", password: PW })).status, 403);
+    // a pending account can sign in (for the waiting screen), but data endpoints return 403 pending_approval
+    const pendLi = await t.call("POST", "/api/auth/login", { email: "b1@x.com", password: PW });
+    assert.equal(pendLi.status, 200);
+    const pendCookie = t.cookieOf(pendLi);
+    const pendData = await t.call("GET", "/api/status", undefined, pendCookie);
+    assert.equal(pendData.status, 403);
+    assert.equal((await pendData.json()).code, "pending_approval");
     // the admin sees the client as typed and the client each account was put under
     const admin = t.cookieOf(await t.call("POST", "/api/auth/login", { email: "ada@x.com", password: PW }));
     const users = (await (await t.call("GET", "/api/users", undefined, admin)).json()).users;

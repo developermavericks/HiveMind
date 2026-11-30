@@ -94,6 +94,14 @@ async function api(path, opts) {
     await new Promise((res) => setTimeout(res, 5000));
   }
   if (r.status === 401 && j.login) { location.href = j.login; throw new Error("Please sign in."); }
+  if (r.status === 403 && (j.code === "pending_approval" || j.code === "client_not_configured")) {
+    renderBlockedScreen({
+      status: j.code === "pending_approval" ? "pending" : (S.me?.status || "active"),
+      clientConfigured: j.code !== "client_not_configured",
+      supportEmail: j.supportEmail || S.me?.supportEmail
+    });
+    throw new Error(j.error || "Access restricted");
+  }
   if (!r.ok) throw new Error(j.error || `Request failed (${r.status})`);
   if (isGet) {
     apiCache.set(path, { data: j, ts: Date.now() });
@@ -1025,11 +1033,62 @@ async function loadStatusOnce() { S.status = await api("/api/status"); renderTop
 // The sync buttons only appear on a copy that is set up to sync from another server (never on the live server itself).
 function showSyncBox() { const b = document.getElementById("rsyncbox"); if (b) b.style.display = S.status?.syncConfigured ? "" : "none"; }
 
+let blockedScreenRendered = false;
+function renderBlockedScreen(me = {}) {
+  if (blockedScreenRendered) return;
+  blockedScreenRendered = true;
+  const isPending = me.status === "pending";
+  const contact = (me.supportEmail || "").trim();
+  const title = isPending ? "Waiting for Approval" : "Client Not Configured";
+  const msg = isPending
+    ? "Your account is waiting for approval by the administrator."
+    : "Your client isn't configured yet. Contact the administrator.";
+  const contactHtml = contact
+    ? (isPending
+        ? `For approval, contact the administrator: <a href="mailto:${esc(contact)}">${esc(contact)}</a>`
+        : `Contact the administrator: <a href="mailto:${esc(contact)}">${esc(contact)}</a>`)
+    : (isPending ? "For approval, contact the administrator." : "Contact the administrator.");
+
+  document.body.innerHTML = `
+    <div style="min-height:100vh;display:flex;align-items:center;justify-content:center;background:var(--bg);padding:24px;box-sizing:border-box;">
+      <div style="background:var(--surface);border:1px solid var(--line);border-radius:24px;padding:40px 32px;max-width:440px;width:100%;text-align:center;box-shadow:var(--shadow-lg, var(--shadow));box-sizing:border-box;">
+        <div style="margin-bottom:24px;">
+          <img src="/ui/logo.png" alt="HiveMind" style="width:140px;height:auto;display:inline-block;">
+        </div>
+        <h2 style="font-size:20px;font-weight:650;margin:0 0 12px;color:var(--ink);">${esc(title)}</h2>
+        <p style="color:var(--mute);font-size:14px;line-height:1.5;margin:0 0 16px;">${esc(msg)}</p>
+        <p style="color:var(--ink2);font-size:13px;line-height:1.5;margin:0 0 28px;">${contactHtml}</p>
+        <button id="blocked-signout" class="btn" style="width:100%;justify-content:center;padding:10px 16px;font-size:14px;">Sign out</button>
+      </div>
+    </div>`;
+
+  const btn = document.getElementById("blocked-signout");
+  if (btn) {
+    btn.onclick = async () => {
+      btn.disabled = true;
+      btn.textContent = "Signing out…";
+      try {
+        await fetch("/api/auth/logout", {
+          method: "POST",
+          credentials: "same-origin",
+          headers: { "content-type": "application/json", "x-requested-with": "hivemind" }
+        });
+      } catch {}
+      location.href = "/login";
+    };
+  }
+}
+
 // ---------------------------------------------------------------- boot
-function init() {
+async function init() {
+  const th = ls.get("theme"); if (th) document.documentElement.dataset.theme = th;
+  try { await loadMe(); } catch {}
+  if (S.me?.status === "pending" || S.me?.clientConfigured === false) {
+    renderBlockedScreen(S.me);
+    return;
+  }
   buildShell();
   xInitNotifs();
-  const meReady = loadMe(); // who is signed in decides what a page shows (client logins see less), so the first page waits for it
   $("#csel").onchange = (e) => { apiCache.clear(); S.company = e.target.value; ls.set("company", S.company); S.oppByKey.clear(); render(); };
   $("#dsel").onchange = (e) => {
     apiCache.clear();
@@ -1041,9 +1100,8 @@ function init() {
   $("#print").onclick = () => print();
   $("#scrim").onclick = closeDrawer;
   document.addEventListener("keydown", (e) => { if (e.key === "Escape") closeDrawer(); });
-  const th = ls.get("theme"); if (th) document.documentElement.dataset.theme = th;
   bindRunPanel();
   addEventListener("hashchange", route);
-  Promise.all([loadStatus(), meReady.catch(() => {})]).then(route);
+  loadStatus().then(route);
 }
 init();

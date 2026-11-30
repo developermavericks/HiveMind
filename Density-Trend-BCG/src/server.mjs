@@ -669,7 +669,10 @@ export async function serve({ root, bcg, port = 8788, host = process.env.HIVEMIN
   // Sign-in: on by default. HIVEMIND_AUTH=off (or serve({auth:false})) is an explicit escape hatch for a single-user, localhost-only machine.
   const authOn = auth && String(process.env.HIVEMIND_AUTH || "").toLowerCase() !== "off";
   if (!authOn) log("WARNING: sign-in is switched OFF (HIVEMIND_AUTH=off). Anyone who can reach this server has full access, including the API keys. Use only on a private, single-user machine.");
-  const authz = authOn ? createAuth({ store, log, root }) : null;
+  // A member's client is "configured" only when it exists in HiveMind (checked at most once a minute per client).
+  const clientSeen = new Map();
+  const clientExists = (id) => { if (!id) return false; const c = clientSeen.get(id); if (c && Date.now() - c.at < 60e3) return c.ok; const ok = !!companies.get(id); clientSeen.set(id, { ok, at: Date.now() }); return ok; };
+  const authz = authOn ? createAuth({ store, log, root, clientExists }) : null;
 
   const pgPool = getPgPool();
   if (pgPool) {

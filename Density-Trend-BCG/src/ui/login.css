@@ -79,3 +79,10 @@ input:focus { outline: none; border-color: var(--accent); background: var(--card
 .legal { margin: 0; font-size: 12px; color: var(--mute); letter-spacing: 0.04em; }
 @media (max-width: 480px) { .card { padding: 28px 20px 22px; border-radius: 24px; } h1 { font-size: 24px; } .logo-tile img { width: 148px; } }
 @media (prefers-reduced-motion: reduce) { * { transition: none !important; } }
+
+/* Google sign-in */
+#google-box .or { display: flex; align-items: center; gap: 10px; margin: 16px 0 12px; color: var(--mute, #94a3b8); font-size: 12px; }
+#google-box .or::before, #google-box .or::after { content: ""; flex: 1; height: 1px; background: currentColor; opacity: .35; }
+#google-box .google { display: flex; align-items: center; justify-content: center; gap: 10px; width: 100%; box-sizing: border-box; padding: 12px 16px; border-radius: 12px; border: 1px solid rgba(148, 163, 184, .45); background: #fff; color: #1f2937; font-weight: 600; text-decoration: none; }
+#google-box .google:hover { background: #f8fafc; }
+.msg .text-link { margin-left: 6px; }

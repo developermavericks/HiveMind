@@ -270,7 +270,7 @@ function isUaCompatible(stored, incoming) {
 }
 
 // ---------------------------------------------------------------- the auth module
-export function createAuth({ store, log = () => {}, root }) {
+export function createAuth({ store, log = () => {}, root, clientExists = null }) {
   const db = store.db;
   db.exec(`
     CREATE TABLE IF NOT EXISTS users (
@@ -344,6 +344,8 @@ export function createAuth({ store, log = () => {}, root }) {
   try { db.exec("ALTER TABLE activity_log ADD COLUMN lat REAL"); } catch {}
   try { db.exec("ALTER TABLE activity_log ADD COLUMN lon REAL"); } catch {}
   try { db.exec("ALTER TABLE activity_log ADD COLUMN geo_accuracy REAL"); } catch {}
+  try { db.exec("ALTER TABLE users ADD COLUMN auth_provider TEXT"); } catch {}       // "google" for accounts made with Google sign-in
+  try { db.exec("ALTER TABLE users ADD COLUMN reminded_at INTEGER"); } catch {}      // last "still waiting for approval" reminder to the admins
 
   const ipLimit = Math.max(1, +process.env.HIVEMIND_AUTH_IP_LIMIT || 20);
   const ipHits = new Map(), emailFails = new Map();
@@ -353,7 +355,11 @@ export function createAuth({ store, log = () => {}, root }) {
   const audit = (event, email, ip, detail = "") => { try { db.prepare("INSERT INTO auth_log (ts, event, email, ip, detail) VALUES (?, ?, ?, ?, ?)").run(Date.now(), event, email ?? null, ip ?? null, String(detail).slice(0, 200)); } catch {} };
   const userByEmail = (email) => db.prepare("SELECT * FROM users WHERE email = ?").get(email);
   const userById = (id) => db.prepare("SELECT * FROM users WHERE id = ?").get(id);
-  const pub = (u) => ({ id: u.id, name: u.name, email: u.email, role: u.role, company: u.company_id || "bcg" });
+  // Contact shown on the waiting screens and in emails: HIVEMIND_SUPPORT_EMAIL (server setting), else the administrator address.
+  const supportEmail = () => String(process.env.HIVEMIND_SUPPORT_EMAIL || getAdminEmail() || "").trim();
+  // A member's client is "configured" only when that client exists in HiveMind; never fall back to another client's data.
+  const clientConfigured = (u) => u.role === "admin" || !clientExists || !!clientExists(u.company_id);
+  const pub = (u) => ({ id: u.id, name: u.name, email: u.email, role: u.role, company: u.company_id || "bcg", status: u.status, clientConfigured: clientConfigured(u), clientRequested: u.client_requested || null, supportEmail: supportEmail() });
   const activeAdmins = () => db.prepare("SELECT COUNT(*) AS n FROM users WHERE role = 'admin' AND status = 'active'").get().n;
   const userCount = () => db.prepare("SELECT COUNT(*) AS n FROM users").get().n;
 
@@ -421,7 +427,7 @@ export function createAuth({ store, log = () => {}, root }) {
         return null;
       }
       u = userById(s.user_id);
-      if (!u || u.status !== "active") {
+      if (!u || (u.status !== "active" && u.status !== "pending")) {
         db.prepare("DELETE FROM sessions WHERE id_hash = ?").run(idh);
         sessionCache.delete(idh);
         return null;
@@ -442,7 +448,7 @@ export function createAuth({ store, log = () => {}, root }) {
       sessionCache.delete(idh);
       return null;
     }
-    if (u.status !== "active") {
+    if (u.status !== "active" && u.status !== "pending") {
       db.prepare("DELETE FROM sessions WHERE id_hash = ?").run(idh);
       sessionCache.delete(idh);
       return null;
@@ -472,15 +478,15 @@ export function createAuth({ store, log = () => {}, root }) {
     if (!email || email.length > 254 || !password || password.length > 200) return send(res, 400, { error: "Enter your email and password." });
     const user = userByEmail(email), lock = lockedFor(email, user);
     if (lock) { audit("login_locked", email, ip); return send(res, 429, { error: `Too many failed attempts. Try again in ${Math.ceil(lock / 60)} minute(s).`, retryAfter: lock }, { "retry-after": String(lock) }); }
-    const ok = await verifyPassword(password, user?.pw_hash ?? await dummyHash());
-    if (!user || !ok) { registerFailure(email, user); audit("login_fail", email, ip); return send(res, 401, { error: GENERIC }); }
-    if (user.status === "pending") { audit("login_pending", email, ip); return send(res, 403, { error: "Your request is waiting for approval by an administrator.", status: "pending" }); }
-    if (user.status !== "active") { audit("login_disabled", email, ip); return send(res, 403, { error: "This account is disabled. Contact an administrator.", status: "disabled" }); }
+    if (!user) { await dummyHash(); registerFailure(email, null); audit("login_unknown", email, ip); return send(res, 404, { error: "This email isn't registered yet. Please sign up.", code: "not_registered" }); }
+    const ok = await verifyPassword(password, user.pw_hash);
+    if (!ok) { registerFailure(email, user); audit("login_fail", email, ip); return send(res, 401, { error: GENERIC }); }
+    if (user.status !== "active" && user.status !== "pending") { audit("login_disabled", email, ip); return send(res, 403, { error: "This account is disabled. Contact an administrator.", status: "disabled" }); }
     clearFailures(email, user);
     const old = tokenOf(req); if (old) db.prepare("DELETE FROM sessions WHERE id_hash = ?").run(sha256(old));
     const token = createSession(req, user.id);
     db.prepare("UPDATE users SET last_login_at = ? WHERE id = ?").run(Date.now(), user.id);
-    audit("login_ok", email, ip);
+    audit(user.status === "pending" ? "login_pending" : "login_ok", email, ip);
     return send(res, 200, { ok: true, user: pub(user) }, { "set-cookie": cookieHeader(req, token, Math.floor(ABSOLUTE_MS / 1000)) });
   }
 
@@ -545,7 +551,7 @@ Check the client before approving; the person will only see that client's data.`
     if (name.length < 1 || name.length > 80) return send(res, 400, { error: "Enter your name (up to 80 characters)." });
     const typedClient = String(b.client ?? "").trim().replace(/\s+/g, " ").slice(0, 60);
     // every account after the administrator's must say which client it belongs to
-    if (userCount() > 0 && clientKey(typedClient).length < 2) return send(res, 400, { error: "Enter the client you belong to (for example BCG)." });
+    if (userCount() > 0 && clientKey(typedClient).length < 2) return send(res, 400, { error: "Enter your client name." });
     const client = typedClient ? resolveClient(typedClient) : { id: "bcg", existing: true };
     if (!EMAIL_RE.test(email) || email.length > 254) return send(res, 400, { error: "Enter a valid email address." });
     const problem = passwordProblem(password, { email, name });
@@ -572,6 +578,108 @@ Check the client before approving; the person will only see that client's data.`
     audit(first ? "signup_admin" : "signup", email, ip, typedClient ? `client: ${typedClient} -> ${client.id}` : "");
     if (!first) notifySignup({ name, email, typed: typedClient, client, host: String(req.headers.host || "").replace(/[^\w.:-]/g, "") });
     return send(res, 200, { ok: true, status: first ? "active" : "pending", first });
+  }
+
+  // ---- "still waiting for approval" reminders: every REMINDER_H hours after sign-up, until an admin approves or declines.
+  const REMINDER_H = Math.max(0, +(process.env.HIVEMIND_REMINDER_HOURS ?? 4));
+  function remindPending() {
+    if (!REMINDER_H) return;
+    const now = Date.now(), gap = REMINDER_H * 3600e3;
+    const due = db.prepare("SELECT * FROM users WHERE status = 'pending' AND created_at <= ? AND (reminded_at IS NULL OR reminded_at <= ?)").all(now - gap, now - gap);
+    if (!due.length) return;
+    const when = (t) => new Date(t).toLocaleString("en-IN", { timeZone: "Asia/Kolkata", hour12: false });
+    const lines = due.map((u) => `- ${u.name} <${u.email}> · client: ${u.client_requested || u.company_id} · waiting since ${when(u.created_at)} IST (${Math.floor((now - u.created_at) / 3600e3)} h)`);
+    const subject = `[HiveMind] Reminder: ${due.length} account${due.length > 1 ? "s" : ""} still waiting for approval`;
+    const text = `These HiveMind accounts are still waiting for approval:\n\n${lines.join("\n")}\n\nTo approve or decline: HiveMind -> Settings -> Users & Client Scoping.\nThis reminder repeats every ${REMINDER_H} hours until each account is approved or declined.`;
+    const html = `<div style="font-family:Arial,sans-serif;font-size:14px;color:#1f2937"><p><b>These HiveMind accounts are still waiting for approval:</b></p><ul>${due.map((u) => `<li>${htmlEsc(u.name)} &lt;${htmlEsc(u.email)}&gt; · client: ${htmlEsc(u.client_requested || u.company_id)} · waiting since ${htmlEsc(when(u.created_at))} IST (${Math.floor((now - u.created_at) / 3600e3)} h)</li>`).join("")}</ul><p>To approve or decline: HiveMind &rarr; Settings &rarr; Users &amp; Client Scoping.<br>This reminder repeats every ${REMINDER_H} hours until each account is approved or declined.</p></div>`;
+    const mark = db.prepare("UPDATE users SET reminded_at = ? WHERE id = ?");
+    for (const u of due) mark.run(now, u.id);
+    for (const to of signupRecipients()) sendEmail({ to, subject, text, html }).catch((err) => log(`approval reminder to ${to} failed: ${err.message}`));
+    audit("approval_reminder", null, null, `${due.length} waiting`);
+  }
+  const reminderTimer = setInterval(() => { try { remindPending(); } catch (e) { log(`approval reminder error: ${e.message}`); } }, 15 * 60e3); reminderTimer.unref();
+
+  // ---- Google sign-in (on when GOOGLE_CLIENT_ID and GOOGLE_CLIENT_SECRET are set on the server)
+  const googleOn = () => !!(process.env.GOOGLE_CLIENT_ID && process.env.GOOGLE_CLIENT_SECRET);
+  const gStates = new Map(), gSignups = new Map(); // state -> {at}; sign-up ticket -> {email, name, at}  (10 minutes)
+  const G_TTL = 10 * 60e3;
+  const gSweep = () => { const now = Date.now(); for (const m of [gStates, gSignups]) for (const [k, v] of m) if (now - v.at > G_TTL) m.delete(k); };
+  const lax = (req, name, value, maxAge) => `${name}=${value}; HttpOnly; SameSite=Lax; Path=/api/auth/google; Max-Age=${maxAge}${isHttps(req) ? "; Secure" : ""}`;
+  const redirectUri = (req) => `${isHttps(req) ? "https" : "http"}://${String(req.headers.host || "").replace(/[^\w.:-]/g, "")}/api/auth/google/callback`;
+  // Ends the Google round trip with a tiny page that moves on by itself: a fresh same-site navigation, so the (SameSite=Strict) session cookie is sent.
+  const goPage = (res, to, cookies = []) => {
+    res.writeHead(200, { "content-type": "text/html; charset=utf-8", "cache-control": "no-store", ...(cookies.length ? { "set-cookie": cookies } : {}) });
+    const safe = String(to).replace(/[^\w/#?=&.-]/g, "");
+    res.end(`<!doctype html><meta charset="utf-8"><meta http-equiv="refresh" content="0;url=${safe}"><title>HiveMind</title><p style="font-family:sans-serif">Signing you in… <a href="${safe}">Continue</a></p>`);
+  };
+  function googleStart(req, res) {
+    if (!googleOn()) return send(res, 404, { error: "Google sign-in is not set up." });
+    gSweep();
+    const state = randomBytes(24).toString("base64url"); gStates.set(state, { at: Date.now() });
+    const q = new URLSearchParams({ client_id: process.env.GOOGLE_CLIENT_ID, redirect_uri: redirectUri(req), response_type: "code", scope: "openid email profile", state, prompt: "select_account" });
+    res.writeHead(302, { location: `https://accounts.google.com/o/oauth2/v2/auth?${q}`, "set-cookie": lax(req, "hm_gstate", state, 600), "cache-control": "no-store" });
+    res.end();
+  }
+  async function googleCallback(req, res, url) {
+    const ip = clientIp(req), fail = (why) => { audit("google_fail", null, ip, why); goPage(res, `/login?google=failed`); };
+    if (!googleOn()) return fail("not set up");
+    const state = url.searchParams.get("state") || "", code = url.searchParams.get("code") || "";
+    const cookieState = parseCookies(req.headers.cookie).hm_gstate || "";
+    if (!state || state !== cookieState || !gStates.has(state)) return fail("bad state");
+    gStates.delete(state);
+    if (!code) return fail(url.searchParams.get("error") || "no code");
+    let claims;
+    try {
+      const r = await fetch("https://oauth2.googleapis.com/token", { method: "POST", headers: { "content-type": "application/x-www-form-urlencoded" }, body: new URLSearchParams({ code, client_id: process.env.GOOGLE_CLIENT_ID, client_secret: process.env.GOOGLE_CLIENT_SECRET, redirect_uri: redirectUri(req), grant_type: "authorization_code" }), signal: AbortSignal.timeout(15000) });
+      const j = await r.json();
+      if (!r.ok || !j.id_token) return fail(`token ${r.status}`);
+      // The ID token comes straight from Google's token endpoint over TLS in exchange for our secret, so its claims can be read directly (OpenID Connect 3.1.3.7).
+      claims = JSON.parse(Buffer.from(String(j.id_token).split(".")[1] || "", "base64url").toString("utf8"));
+    } catch (e) { return fail(`token error ${e.message}`); }
+    const iss = String(claims.iss || "");
+    if (claims.aud !== process.env.GOOGLE_CLIENT_ID || !["accounts.google.com", "https://accounts.google.com"].includes(iss) || !(claims.exp * 1000 > Date.now())) return fail("bad token");
+    const email = normEmail(claims.email);
+    if (!email || !EMAIL_RE.test(email) || claims.email_verified !== true) return fail("email not verified");
+    const user = userByEmail(email);
+    if (user) {
+      if (user.status !== "active" && user.status !== "pending") { audit("google_disabled", email, ip); return goPage(res, "/login?google=disabled"); }
+      const token = createSession(req, user.id);
+      db.prepare("UPDATE users SET last_login_at = ? WHERE id = ?").run(Date.now(), user.id);
+      audit(user.status === "pending" ? "google_login_pending" : "google_login_ok", email, ip);
+      return goPage(res, "/", [cookieHeader(req, token, Math.floor(ABSOLUTE_MS / 1000)), lax(req, "hm_gstate", "", 0)]);
+    }
+    // First time with Google: ask which client, then create the account (waiting for approval).
+    gSweep();
+    const ticket = randomBytes(24).toString("base64url");
+    gSignups.set(ticket, { email, name: String(claims.name || email.split("@")[0]).trim().replace(/\s+/g, " ").slice(0, 80), at: Date.now() });
+    audit("google_new", email, ip);
+    return goPage(res, "/login#/google-client", [lax(req, "hm_gsign", ticket, 600), lax(req, "hm_gstate", "", 0)]);
+  }
+  const gTicket = (req) => { const t = parseCookies(req.headers.cookie).hm_gsign || ""; const v = t && gSignups.get(t); return v && Date.now() - v.at <= G_TTL ? { t, ...v } : null; };
+  async function googleComplete(req, res) {
+    const ip = clientIp(req), wait = ipAllowed(ip);
+    if (wait) return send(res, 429, { error: `Too many attempts. Try again in ${Math.ceil(wait / 60)} minute(s).` });
+    const g = gTicket(req);
+    if (!g) return send(res, 400, { error: "Your Google sign-in has expired. Please continue with Google again.", code: "google_expired" });
+    if (userCount() === 0) return send(res, 400, { error: "The administrator account must be created with email and password first." });
+    const b = await readJson(req);
+    const typedClient = String(b.client ?? "").trim().replace(/\s+/g, " ").slice(0, 60);
+    if (clientKey(typedClient).length < 2) return send(res, 400, { error: "Enter your client name." });
+    const client = resolveClient(typedClient);
+    let userId = null;
+    db.exec("BEGIN IMMEDIATE");
+    try {
+      if (userByEmail(g.email)) { db.exec("ROLLBACK"); gSignups.delete(g.t); return send(res, 400, { error: "An account with this email already exists. Please continue with Google to sign in." }); }
+      userId = randomUUID();
+      db.prepare("INSERT INTO users (id, email, name, pw_hash, role, status, created_at, company_id, client_requested, auth_provider) VALUES (?, ?, ?, ?, 'member', 'pending', ?, ?, ?, 'google')")
+        .run(userId, g.email, g.name, await hashPassword(randomBytes(24).toString("hex")), Date.now(), client.id, typedClient);
+      db.exec("COMMIT");
+    } catch (e) { try { db.exec("ROLLBACK"); } catch {} throw e; }
+    gSignups.delete(g.t);
+    audit("signup_google", g.email, ip, `client: ${typedClient} -> ${client.id}`);
+    notifySignup({ name: g.name, email: g.email, typed: typedClient, client, host: String(req.headers.host || "").replace(/[^\w.:-]/g, "") });
+    const token = createSession(req, userId);
+    return send(res, 200, { ok: true, status: "pending" }, { "set-cookie": [cookieHeader(req, token, Math.floor(ABSOLUTE_MS / 1000)), lax(req, "hm_gsign", "", 0)] });
   }
 
   const logout = (req, res) => {
@@ -604,7 +712,8 @@ Check the client before approving; the person will only see that client's data.`
 
     const user = userByEmail(email);
     let resetUrl = null;
-    if (user && user.status === "active") {
+    if (user && (user.status === "active" || user.status === "pending")) {
+      const waiting = user.status === "pending";
       const token = randomBytes(24).toString("hex");
       const tokenHash = sha256(token);
       const expiresAt = Date.now() + 3600e3; // 1 hour
@@ -617,14 +726,16 @@ Check the client before approving; the person will only see that client's data.`
       const proto = req.headers["x-forwarded-proto"] || (req.socket.encrypted ? "https" : "http");
       resetUrl = `${proto}://${host}/login?token=${token}#/reset-password`;
 
-      const emailText = `Hello ${user.name},\n\nA password reset request was received for your HiveMind account (${user.email}).\n\nClick the link below to set a new password:\n${resetUrl}\n\nThis link will expire in 60 minutes.\nIf you did not request this, you can safely ignore this email.\n\nBest regards,\nHiveMind Support`;
+      const waitNote = `Note: your account is still waiting for approval by the administrator. You can set your password now; you will be able to use HiveMind once it is approved. For approval, contact the administrator: ${supportEmail()}`;
+      const emailText = `Hello ${user.name},\n\nA password reset request was received for your HiveMind account (${user.email}).\n\nClick the link below to set a new password:\n${resetUrl}\n\nThis link will expire in 60 minutes.\nIf you did not request this, you can safely ignore this email.\n${waiting ? `\n${waitNote}\n` : ""}\nBest regards,\nHiveMind Support`;
       const emailHtml = `<div style="font-family:sans-serif;max-width:560px;margin:auto;padding:24px;border:1px solid #e2e8f0;border-radius:8px">
         <h2 style="color:#0f172a">Reset your HiveMind password</h2>
-        <p>Hello <strong>${user.name}</strong>,</p>
+        <p>Hello <strong>${htmlEsc(user.name)}</strong>,</p>
         <p>We received a request to reset your password. Click the button below to choose a new password:</p>
         <p style="margin:24px 0"><a href="${resetUrl}" style="background:#2563eb;color:#fff;text-decoration:none;padding:12px 20px;border-radius:6px;font-weight:600;display:inline-block">Reset Password</a></p>
         <p style="color:#64748b;font-size:13px">Or copy and paste this link into your browser:<br><a href="${resetUrl}">${resetUrl}</a></p>
         <p style="color:#64748b;font-size:12px;margin-top:24px">This link will expire in 60 minutes. If you did not make this request, please ignore this email.</p>
+        ${waiting ? `<p style="background:#fff7ed;border:1px solid #fed7aa;color:#9a3412;padding:10px 12px;border-radius:6px;font-size:13px">${htmlEsc(waitNote)}</p>` : ""}
       </div>`;
 
       sendEmail({ to: user.email, subject: "HiveMind · Password Reset Request", text: emailText, html: emailHtml }).catch((err) => {
@@ -825,16 +936,24 @@ Check the client before approving; the person will only see that client's data.`
       if (!p.startsWith("/api/")) return false;
 
       if (WRITE.has(req.method) && !csrfOk(req)) { send(res, 403, { error: "Missing same-origin header (X-Requested-With: hivemind)." }); return true; }
-      if (req.method === "GET" && p === "/api/auth/state") { send(res, 200, { setup: userCount() === 0 }); return true; }
+      if (req.method === "GET" && p === "/api/auth/state") { send(res, 200, { setup: userCount() === 0, google: googleOn() }); return true; }
       if (req.method === "POST" && p === "/api/auth/login") { await login(req, res); return true; }
       if (req.method === "POST" && p === "/api/auth/signup") { await signup(req, res); return true; }
       if (req.method === "POST" && p === "/api/auth/forgot-password") { await forgotPassword(req, res); return true; }
       if (req.method === "POST" && p === "/api/auth/reset-password") { await resetPassword(req, res); return true; }
+      if (req.method === "GET" && p === "/api/auth/google/start") { googleStart(req, res); return true; }
+      if (req.method === "GET" && p === "/api/auth/google/callback") { await googleCallback(req, res, url); return true; }
+      if (req.method === "GET" && p === "/api/auth/google/pending") { const g = gTicket(req); send(res, g ? 200 : 404, g ? { email: g.email, name: g.name } : { error: "No Google sign-up in progress.", code: "google_expired" }); return true; }
+      if (req.method === "POST" && p === "/api/auth/google/complete") { await googleComplete(req, res); return true; }
       if (req.method === "GET" && p === "/api/auth/me") { if (!u) send(res, 401, { error: "auth", login: "/login" }); else send(res, 200, { user: pub(u) }); return true; }
       if (!u) { send(res, 401, { error: "auth", login: "/login" }); return true; }
       req.user = u;
       if (req.method === "POST" && p === "/api/auth/logout") { logout(req, res); return true; }
       if (req.method === "POST" && p === "/api/auth/password") { await changePassword(req, res, u); return true; }
+      // Waiting for approval, or approved for a client that is not set up yet: only the sign-in routes above answer.
+      // No data at all (not just hidden on screen), and never another client's data.
+      if (u.status === "pending") { send(res, 403, { error: "Your account is waiting for approval by the administrator.", code: "pending_approval", supportEmail: supportEmail() }); return true; }
+      if (!clientConfigured(u)) { send(res, 403, { error: "Your client isn't configured yet.", code: "client_not_configured", client: u.client_requested || u.company_id, supportEmail: supportEmail() }); return true; }
       if (p === "/api/tickets" || p === "/api/tickets/update") { await handleTickets(req, res, p, u); return true; }
       
       // HTML5 Geolocation endpoint
@@ -888,5 +1007,5 @@ Check the client before approving; the person will only see that client's data.`
     }
   }
 
-  return { handle, sessionUser, userCount, stop: () => { clearInterval(timer); flushActivityQueue(db); } };
+  return { handle, sessionUser, userCount, remindPending, stop: () => { clearInterval(timer); clearInterval(reminderTimer); flushActivityQueue(db); } };
 }
