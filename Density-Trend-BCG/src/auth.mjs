@@ -497,14 +497,21 @@ export function createAuth({ store, log = () => {}, root, clientExists = null })
     const dir = join(root ?? ".", "data", "companies");
     try {
       return readdirSync(dir).filter((f) => f.endsWith(".json")).map((f) => {
-        try { const c = JSON.parse(readFileSync(join(dir, f), "utf8")); return { id: c.id, name: c.name }; } catch { return null; }
+        try { const c = JSON.parse(readFileSync(join(dir, f), "utf8")); return { id: c.id, name: c.name, aliases: c.aliases }; } catch { return null; }
       }).filter((c) => c && c.id);
     } catch { return []; }
   };
-  // The client id an account is scoped to: an existing client whose id or name matches the typed text, else a new id made from it.
+  const CLIENT_ALIASES = {
+    bcg: ["bcg", "bostonconsulting", "bostonconsultinggroup", "thebostonconsultinggroup", "bostonconsultant", "bostonconsultants", "bostonconsultinggrp", "bcgindia", "bcgglobal"]
+  };
+  // The client id an account is scoped to: an existing client whose id, name, or alias matches the typed text, else a new id made from it.
   const resolveClient = (typed) => {
     const k = clientKey(typed);
-    const hit = knownClients().find((c) => clientKey(c.id) === k || clientKey(c.name) === k);
+    const hit = knownClients().find((c) => {
+      if (clientKey(c.id) === k || clientKey(c.name) === k) return true;
+      const list = [...(Array.isArray(c.aliases) ? c.aliases : []), ...(CLIENT_ALIASES[c.id] || [])];
+      return list.some((a) => clientKey(a) === k);
+    });
     if (hit) return { id: hit.id, existing: true };
     const slug = String(typed).normalize("NFKD").toLowerCase().replace(/[^a-z0-9]+/g, "-").replace(/^-+|-+$/g, "").slice(0, 50);
     return { id: slug || k || "unassigned", existing: false };

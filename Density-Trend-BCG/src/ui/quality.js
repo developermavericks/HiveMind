@@ -246,11 +246,17 @@ async function pgUsers(el) {
   // a client typed at sign-up that is not set up yet is still shown (and selected), so it is never silently replaced by BCG
   const coOpts = (cur) => (cur && !companies.some((c) => c.id === cur) ? `<option value="${esc(cur)}" selected>${esc(cur.toUpperCase())} (not set up yet)</option>` : "") +
     companies.map(c => `<option value="${esc(c.id)}"${c.id === (cur || "bcg") ? " selected" : ""}>${esc(c.name)}</option>`).join("");
-  const row = (u) => `<tr>
-    <td class="b">${esc(u.name || "–")}<div class="small mute">${esc(u.email)}</div>${u.clientRequested ? `<div class="tiny mute">Client typed: ${esc(u.clientRequested)}</div>` : ""}</td>
+  const row = (u) => {
+    const unknownClient = u.company && !companies.some((c) => c.id === u.company);
+    return `<tr>
+    <td class="b">${esc(u.name || "–")}<div class="small mute">${esc(u.email)}</div></td>
     <td>${st(u.status)}</td>
     <td>${esc(u.role)}</td>
-    <td><select data-user-co="${esc(String(u.id))}" class="sel-co" style="font-size:12px;padding:3px 6px;border-radius:4px;border:1px solid var(--line2);background:var(--surface)">${coOpts(u.company)}</select></td>
+    <td>
+      <select data-user-co="${esc(String(u.id))}" class="sel-co" style="font-size:12px;padding:3px 6px;border-radius:4px;border:1px solid var(--line2);background:var(--surface)">${coOpts(u.company)}</select>
+      ${u.clientRequested ? `<div class="tiny mute" style="margin-top:3px">Typed: <b>${esc(u.clientRequested)}</b></div>` : ""}
+      ${unknownClient ? `<div class="tiny" style="color:var(--warn);margin-top:2px">Not configured yet</div>` : ""}
+    </td>
     <td class="small">${u.lastLoginAt ? esc(dt(u.lastLoginAt)) : "never"}</td>
     <td class="r" style="white-space:nowrap">
       ${u.status === "pending" ? `<button class="btn sm" data-a="approve" data-id="${esc(String(u.id))}">Approve</button> ` : ""}
@@ -258,6 +264,7 @@ async function pgUsers(el) {
       ${u.status === "disabled" ? `<button class="btn ghost sm" data-a="enable" data-id="${esc(String(u.id))}">Enable</button> ` : u.status !== "pending" ? `<button class="btn ghost sm" data-a="disable" data-id="${esc(String(u.id))}">Disable</button>` : `<button class="btn ghost sm" data-a="disable" data-id="${esc(String(u.id))}">Decline</button>`}
     </td>
   </tr>`;
+  };
   el.innerHTML = `<div class="sec-h"><div><h2>Users & Client Scoping</h2><p>Control user accounts, permissions, and restrict each member strictly to their assigned client organisation.</p></div></div>
     ${pending.length ? `<section class="card" style="border-color:var(--warn);margin-bottom:16px"><h3>Waiting for approval (${pending.length})</h3><div class="tw" style="max-height:none"><table class="t"><thead><tr><th>Person</th><th>Status</th><th>Role</th><th>Assign Client</th><th>Last sign-in</th><th></th></tr></thead><tbody>${pending.map(row).join("")}</tbody></table></div></section>` : ""}
     <section class="card"><div class="tw" style="max-height:none"><table class="t"><thead><tr><th>Person</th><th>Status</th><th>Role</th><th>Assigned Client</th><th>Last sign-in</th><th>Actions</th></tr></thead><tbody>${rest.map(row).join("") || `<tr><td colspan="6" class="mute">No other users.</td></tr>`}</tbody></table></div></section>`;

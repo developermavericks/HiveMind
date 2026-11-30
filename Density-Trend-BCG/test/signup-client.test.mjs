@@ -37,8 +37,8 @@ test("sign-up client: required, matched case-insensitively, still pending, shown
     assert.equal(none.status, 400);
     assert.match((await none.json()).error, /client/i);
     assert.equal((await t.call("POST", "/api/auth/signup", { name: "Dots", email: "dots@x.com", password: PW, client: " . " })).status, 400);
-    // different spellings of an existing client all map to it; a new client gets a clean id
-    const cases = [["b1@x.com", "BCG"], ["b2@x.com", "bcg"], ["b3@x.com", " B.C.G "], ["b4@x.com", "BcG"], ["g1@x.com", "GOOgle"], ["g2@x.com", " google. "], ["n1@x.com", "Noise"]];
+    // different spellings and full names of an existing client all map to it; a new client gets a clean id
+    const cases = [["b1@x.com", "BCG"], ["b2@x.com", "bcg"], ["b3@x.com", " B.C.G "], ["b4@x.com", "BcG"], ["b5@x.com", "BOston consulting"], ["b6@x.com", "Boston consulting group"], ["b7@x.com", "boston consultant"], ["b8@x.com", "BCG India"], ["g1@x.com", "GOOgle"], ["g2@x.com", " google. "], ["n1@x.com", "Noise"]];
     for (const [email, client] of cases) {
       const r = await t.call("POST", "/api/auth/signup", { name: "Person " + email, email, password: PW, client });
       assert.equal(r.status, 200, email);
@@ -55,7 +55,7 @@ test("sign-up client: required, matched case-insensitively, still pending, shown
     const admin = t.cookieOf(await t.call("POST", "/api/auth/login", { email: "ada@x.com", password: PW }));
     const users = (await (await t.call("GET", "/api/users", undefined, admin)).json()).users;
     const by = Object.fromEntries(users.map((u) => [u.email, u]));
-    for (const e of ["b1@x.com", "b2@x.com", "b3@x.com", "b4@x.com"]) assert.equal(by[e].company, "bcg", e);
+    for (const e of ["b1@x.com", "b2@x.com", "b3@x.com", "b4@x.com", "b5@x.com", "b6@x.com", "b7@x.com", "b8@x.com"]) assert.equal(by[e].company, "bcg", e);
     assert.equal(by["g1@x.com"].company, "google");
     assert.equal(by["g2@x.com"].company, "google");
     assert.equal(by["n1@x.com"].company, "noise");
