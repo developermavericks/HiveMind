@@ -437,3 +437,41 @@ test("auth: reminders pick only pending users older than 4 h and repeat after 4 
   auth.stop();
   db.close();
 });
+
+test("auth: ping updates currentPage, kick/kick-all end sessions, and audit logs support days & CSV export", async () => {
+  const t = await boot();
+  try {
+    await t.call("POST", "/api/auth/signup", { name: "Ada Admin", email: "ada@x.com", password: PW });
+    const adminC = t.cookieOf(await t.call("POST", "/api/auth/login", { email: "ada@x.com", password: PW }));
+    await t.call("POST", "/api/auth/signup", { name: "Bob Member", email: "bob@x.com", password: PW, client: "BCG" });
+    const bobId = (await (await t.call("GET", "/api/users", undefined, adminC)).json()).users.find((u) => u.email === "bob@x.com").id;
+    await t.call("POST", "/api/users/approve", { id: bobId }, adminC);
+    const bobC = t.cookieOf(await t.call("POST", "/api/auth/login", { email: "bob@x.com", password: PW }));
+
+    // Bob sends heartbeat with current screen
+    assert.equal((await t.call("POST", "/api/auth/ping", { page: "Opportunities" }, bobC)).status, 200);
+    const users = (await (await t.call("GET", "/api/users", undefined, adminC)).json()).users;
+    const bobRow = users.find((u) => u.email === "bob@x.com");
+    assert.equal(bobRow.online, true);
+    assert.equal(bobRow.currentPage, "Opportunities");
+
+    // Admin kicks Bob -> Bob's session immediately returns 401
+    assert.equal((await t.call("POST", "/api/users/kick", { id: bobId }, adminC)).status, 200);
+    assert.equal((await t.call("GET", "/api/status", undefined, bobC)).status, 401);
+
+    // Bob logs back in, then admin runs kick-all -> Bob's session ends, admin's session stays valid
+    const bobC2 = t.cookieOf(await t.call("POST", "/api/auth/login", { email: "bob@x.com", password: PW }));
+    const ka = await t.call("POST", "/api/users/kick-all", {}, adminC);
+    assert.equal(ka.status, 200);
+    assert.equal((await ka.json()).count, 1);
+    assert.equal((await t.call("GET", "/api/status", undefined, bobC2)).status, 401);
+    assert.equal((await t.call("GET", "/api/status", undefined, adminC)).status, 200);
+
+    // Audit logs date filter & CSV export
+    const csv = await t.call("GET", "/api/admin/audit-logs?days=1&export=csv", undefined, adminC);
+    assert.equal(csv.status, 200);
+    assert.match(csv.headers.get("content-type"), /text\/csv/);
+    const csvText = await csv.text();
+    assert.match(csvText, /"Timestamp \(IST\)","Name","Email"/);
+  } finally { t.close(); }
+});

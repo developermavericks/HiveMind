@@ -334,6 +334,7 @@ async function route() {
     history.replaceState(null, "", "#/opportunities");
   }
   window.scrollTo(0, 0);
+  sendPing();
   await render();
   const open = qp.get("open"); // deep link: #/opportunities?open=<opportunity key>
   if (open) { if (!S.oppByKey.has(open)) { const r = await api(`/api/opportunities?${qs(`&limit=300&group=pair&mode=${S.opp.mode}&slim=1`)}`); r.items.forEach((o) => S.oppByKey.set(o.key, o)); } openOpp(open); }
@@ -1079,6 +1080,18 @@ function renderBlockedScreen(me = {}) {
   }
 }
 
+function sendPing() {
+  if (blockedScreenRendered || !S.me || S.me.status === "pending" || S.me.clientConfigured === false) return;
+  const g = PAGES[S.page], t = g?.tabs?.find((x) => x.k === S.tab);
+  const label = g ? (t ? `${g.name} · ${t.t}` : g.name) : "Dashboard";
+  fetch("/api/auth/ping", {
+    method: "POST",
+    credentials: "same-origin",
+    headers: { "content-type": "application/json", "x-requested-with": "hivemind" },
+    body: JSON.stringify({ page: label })
+  }).catch(() => {});
+}
+
 // ---------------------------------------------------------------- boot
 async function init() {
   const th = ls.get("theme"); if (th) document.documentElement.dataset.theme = th;
@@ -1103,5 +1116,7 @@ async function init() {
   bindRunPanel();
   addEventListener("hashchange", route);
   loadStatus().then(route);
+  const pingTimer = setInterval(() => { if (!document.hidden) sendPing(); }, 60_000);
+  void pingTimer;
 }
 init();

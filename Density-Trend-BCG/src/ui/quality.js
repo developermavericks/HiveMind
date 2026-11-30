@@ -236,7 +236,18 @@ function changePasswordDialog() {
 }
 
 // ---------------------------------------------------------------- user administration (admins only)
+function fmtDevice(ua) {
+  const s = String(ua || "");
+  if (!s) return "–";
+  const os = /iPhone|iPad|iPod/.test(s) ? "iOS" : /Android/.test(s) ? "Android" : /Windows/.test(s) ? "Windows" : /Mac OS X|Macintosh/.test(s) ? "macOS" : /Linux/.test(s) ? "Linux" : "Other";
+  const br = /Edg\//.test(s) ? "Edge" : /Chrome\//.test(s) && !/Edg\//.test(s) ? "Chrome" : /Firefox\//.test(s) ? "Firefox" : /Safari\//.test(s) && !/Chrome\//.test(s) ? "Safari" : "Browser";
+  const dev = /Mobile|iPhone|Android/.test(s) && !/iPad/.test(s) ? "Mobile" : /iPad/.test(s) ? "Tablet" : "Desktop";
+  return `${os} · ${br} · ${dev}`;
+}
+
+let usersAutoTimer = null;
 async function pgUsers(el) {
+  if (usersAutoTimer) { clearInterval(usersAutoTimer); usersAutoTimer = null; }
   if (!isAdmin()) { el.innerHTML = `<div class="empty"><h3>Only administrators can manage users</h3></div>`; return; }
   const d = await api("/api/users").catch((e) => ({ error: e.message }));
   if (d.error) { el.innerHTML = banner("bad", `<b>Could not load users.</b> ${esc(d.error)}`); return; }
@@ -258,25 +269,31 @@ async function pgUsers(el) {
       ${u.clientRequested ? `<div class="tiny mute" style="margin-top:3px">Typed: <b>${esc(u.clientRequested)}</b></div>` : ""}
       ${unknownClient ? `<div class="tiny" style="color:var(--warn);margin-top:2px">Not configured yet</div>` : ""}
     </td>
-    <td class="small">${u.lastLoginAt ? esc(dt(u.lastLoginAt)) : "never"}${u.lastAction ? `<div class="tiny mute">${esc(u.lastAction)}${u.lastActionAt ? ` · ${esc(ago(u.lastActionAt))}` : ""}</div>` : ""}</td>
+    <td class="small">${u.lastLoginAt ? esc(dt(u.lastLoginAt)) : "never"}${u.currentPage || u.lastAction ? `<div class="tiny mute">${esc(u.currentPage ? `Viewing: ${u.currentPage}` : u.lastAction)}${u.lastSeenAt ? ` · ${esc(ago(u.lastSeenAt))}` : u.lastActionAt ? ` · ${esc(ago(u.lastActionAt))}` : ""}</div>` : ""}</td>
     <td class="r" style="white-space:nowrap">
       ${u.status === "pending" ? `<button class="btn sm" data-a="approve" data-id="${esc(String(u.id))}">Approve</button> ` : ""}
       ${u.status === "active" ? `<button class="btn ghost sm" data-a="${u.role === "admin" ? "member" : "admin"}" data-id="${esc(String(u.id))}">${u.role === "admin" ? "Make member" : "Make admin"}</button> <button class="btn ghost sm" data-a="reset" data-id="${esc(String(u.id))}">Reset password</button> ` : ""}
+      ${u.online && S.me?.id !== u.id ? `<button class="btn ghost sm" data-a="kick" data-id="${esc(String(u.id))}">Sign out</button> ` : ""}
       ${u.status === "disabled" ? `<button class="btn ghost sm" data-a="enable" data-id="${esc(String(u.id))}">Enable</button> ` : u.status !== "pending" ? `<button class="btn ghost sm" data-a="disable" data-id="${esc(String(u.id))}">Disable</button>` : `<button class="btn ghost sm" data-a="disable" data-id="${esc(String(u.id))}">Decline</button>`}
     </td>
   </tr>`;
   };
   const onlineCard = `<section class="card" style="margin-bottom:16px">
-    <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:8px">
+    <div style="display:flex;justify-content:space-between;align-items:center;gap:8px;flex-wrap:wrap;margin-bottom:8px">
       <h3 style="margin:0">Online now (${onlineNow.length}) <span class="tiny mute" style="font-weight:400">· active in last 5 min · full history in <a href="#/settings/audit">Audit Logs</a></span></h3>
-      <button class="btn ghost sm" id="users-refresh">Refresh</button>
+      <div style="display:flex;gap:8px;align-items:center">
+        <label class="chk" style="font-size:12px"><input type="checkbox" id="users-auto" ${S.usersAutoRefresh ? "checked" : ""}> Auto-refresh (20s)</label>
+        <button class="btn ghost sm" id="users-refresh">Refresh</button>
+        ${onlineNow.some((u) => S.me?.id !== u.id) ? `<button class="btn bad sm" id="users-kick-all">Sign out all others</button>` : ""}
+      </div>
     </div>
-    ${onlineNow.length ? `<div class="tw" style="max-height:none"><table class="t"><thead><tr><th>Person</th><th>Client</th><th>Role</th><th>Doing right now</th><th>Last active</th></tr></thead><tbody>${onlineNow.map((u) => `<tr>
+    ${onlineNow.length ? `<div class="tw" style="max-height:none"><table class="t"><thead><tr><th>Person</th><th>Client</th><th>Device</th><th>Doing right now</th><th>Last active</th><th></th></tr></thead><tbody>${onlineNow.map((u) => `<tr>
       <td class="b"><span class="pill p-ok dot">Online</span> ${esc(u.name || u.email)} <span class="tiny mute">${esc(u.email)}</span></td>
       <td>${esc((u.company || "bcg").toUpperCase())}</td>
-      <td>${esc(u.role)}</td>
-      <td class="small">${esc(u.lastAction || "Signed in")}</td>
+      <td class="small mute" title="${esc(u.ua || "")}">${esc(fmtDevice(u.ua))}</td>
+      <td class="small">${esc(u.currentPage ? `Viewing: ${u.currentPage}` : (u.lastAction || "Signed in"))}</td>
       <td class="small mute">${u.lastSeenAt ? esc(ago(u.lastSeenAt)) : "now"}</td>
+      <td class="r">${S.me?.id !== u.id ? `<button class="btn ghost sm" data-a="kick" data-id="${esc(String(u.id))}">Sign out</button>` : `<span class="tiny mute">You</span>`}</td>
     </tr>`).join("")}</tbody></table></div>` : `<div class="small mute">No one else is active in the last 5 minutes.</div>`}
   </section>`;
   el.innerHTML = `<div class="sec-h"><div><h2>Users & Client Scoping</h2><p>Control user accounts, permissions, and restrict each member strictly to their assigned client organisation.</p></div></div>
@@ -285,6 +302,34 @@ async function pgUsers(el) {
     <section class="card"><div class="tw" style="max-height:none"><table class="t"><thead><tr><th>Person</th><th>Status</th><th>Role</th><th>Assigned Client</th><th>Last sign-in</th><th>Actions</th></tr></thead><tbody>${rest.map(row).join("") || `<tr><td colspan="6" class="mute">No other users.</td></tr>`}</tbody></table></div></section>`;
   const refBtn = document.getElementById("users-refresh");
   if (refBtn) refBtn.onclick = () => pgUsers(el);
+  const autoChk = document.getElementById("users-auto");
+  if (autoChk) {
+    const startAuto = () => {
+      if (usersAutoTimer) clearInterval(usersAutoTimer);
+      usersAutoTimer = setInterval(() => {
+        if (S.page === "settings" && S.tab === "users" && !document.hidden) pgUsers(el);
+        else { clearInterval(usersAutoTimer); usersAutoTimer = null; }
+      }, 20_000);
+    };
+    if (S.usersAutoRefresh) startAuto();
+    autoChk.onchange = (e) => {
+      S.usersAutoRefresh = !!e.target.checked;
+      if (S.usersAutoRefresh) startAuto();
+      else if (usersAutoTimer) { clearInterval(usersAutoTimer); usersAutoTimer = null; }
+    };
+  }
+  const kickAllBtn = document.getElementById("users-kick-all");
+  if (kickAllBtn) {
+    kickAllBtn.onclick = async () => {
+      if (!confirm("Sign out all other active users immediately?")) return;
+      kickAllBtn.disabled = true;
+      try {
+        const r = await post("/api/users/kick-all", {});
+        toast(`Signed out ${r.count || 0} other session(s)`);
+        pgUsers(el);
+      } catch (e) { toast(e.message, 5000); kickAllBtn.disabled = false; }
+    };
+  }
   
   $$(".sel-co", el).forEach((sel) => {
     sel.onchange = async () => {
@@ -310,6 +355,7 @@ async function pgUsers(el) {
       else if (a === "admin" || a === "member") await post("/api/users/role", { id, role: a });
       else if (a === "disable") await post("/api/users/disable", { id });
       else if (a === "enable") await post("/api/users/enable", { id });
+      else if (a === "kick") await post("/api/users/kick", { id });
       else if (a === "reset") {
         const r = await post("/api/users/reset", { id });
         const m = xModal("Temporary password", `<p class="small">Give this to the person now. It is shown once; they should change it after signing in.</p><div class="code" id="tp" style="font-size:18px;padding:10px;user-select:all">${esc(r.temporaryPassword)}</div><div style="margin-top:12px"><button class="btn" id="tpc">Copy</button></div>`);
@@ -324,8 +370,9 @@ async function pgUsers(el) {
 // ---------------------------------------------------------------- audit trail & tracking (admins only)
 async function pgAuditLogs(el) {
   if (!isAdmin()) { el.innerHTML = `<div class="empty"><h3>Only administrators can view audit logs</h3></div>`; return; }
-  const f = S.auditFilter || (S.auditFilter = { q: "", errors: false, offset: 0, limit: 50 });
-  const d = await api(`/api/admin/audit-logs?limit=${f.limit}&offset=${f.offset}&user=${encodeURIComponent(f.q)}&errors=${f.errors ? "1" : "0"}`).catch((e) => ({ error: e.message }));
+  const f = S.auditFilter || (S.auditFilter = { q: "", errors: false, days: 0, offset: 0, limit: 50 });
+  const qs = `user=${encodeURIComponent(f.q)}&errors=${f.errors ? "1" : "0"}&days=${f.days || 0}`;
+  const d = await api(`/api/admin/audit-logs?limit=${f.limit}&offset=${f.offset}&${qs}`).catch((e) => ({ error: e.message }));
   if (d.error) { el.innerHTML = banner("bad", `<b>Could not load audit logs.</b> ${esc(d.error)}`); return; }
   const logs = d.logs ?? [], total = d.total ?? 0;
 
@@ -345,17 +392,24 @@ async function pgAuditLogs(el) {
     <td><div class="b" style="color:var(--text)">${esc(l.action)}</div><div class="tiny code mute">${esc(l.method)} ${esc(l.path)} · ${l.duration_ms}ms</div>${l.error ? `<div class="tiny" style="color:var(--bad)">${esc(l.error)}</div>` : ""}</td>
     <td>${stBadge(l.status_code, l.error)}</td>
     <td><div class="small">${esc(l.location || "–")}</div><div class="tiny mute">${esc(l.ip)}</div>${gpsBadge(l.lat, l.lon, l.geo_accuracy)}</td>
-    <td><div class="small">${esc(l.network || "–")}</div><div class="tiny mute" title="${esc(l.ua || "")}">${esc((l.ua || "").slice(0, 30))}…</div></td>
+    <td><div class="small">${esc(l.network || "–")}</div><div class="tiny mute" title="${esc(l.ua || "")}">${esc(fmtDevice(l.ua))}</div></td>
   </tr>`;
 
   el.innerHTML = `<div class="sec-h"><div><h2>User Activity & Security Audit Trail</h2><p>Track which user accessed what, when, IP address, Wi-Fi / ISP network, geographic location, and whether errors occurred.</p></div>
-    <div style="display:flex;gap:8px;align-items:center">
-      <input type="text" id="audit-q" placeholder="Filter by user, email, IP, client…" value="${esc(f.q)}" style="max-width:260px;font-size:13px;padding:6px 10px">
+    <div style="display:flex;gap:8px;align-items:center;flex-wrap:wrap">
+      <input type="text" id="audit-q" placeholder="Filter by user, email, IP, client…" value="${esc(f.q)}" style="max-width:240px;font-size:13px;padding:6px 10px">
+      <select id="audit-days" style="font-size:13px;padding:6px 8px;border-radius:6px;border:1px solid var(--line2);background:var(--surface)">
+        <option value="0"${!f.days ? " selected" : ""}>All time</option>
+        <option value="1"${f.days === 1 ? " selected" : ""}>Today (24h)</option>
+        <option value="7"${f.days === 7 ? " selected" : ""}>Last 7 days</option>
+        <option value="30"${f.days === 30 ? " selected" : ""}>Last 30 days</option>
+      </select>
       <label class="chk" style="font-size:13px"><input type="checkbox" id="audit-err" ${f.errors ? "checked" : ""}> Errors only</label>
       <button class="btn ghost sm" id="audit-refresh">Refresh</button>
+      <a class="btn ghost sm" id="audit-csv" href="/api/admin/audit-logs?${qs}&export=csv" download="hivemind-audit-logs.csv">Export CSV</a>
     </div></div>
     <section class="card"><div class="tw" style="max-height:none"><table class="t"><thead><tr>
-      <th>Timestamp</th><th>User</th><th>Client Scoping</th><th>Action & Path</th><th>Status</th><th>Location & IP</th><th>Wi-Fi / ISP Network</th>
+      <th>Timestamp</th><th>User</th><th>Client Scoping</th><th>Action & Path</th><th>Status</th><th>Location & IP</th><th>Device & Network</th>
     </tr></thead><tbody>${logs.map(row).join("") || `<tr><td colspan="7" class="mute">No activity records found matching filter.</td></tr>`}</tbody></table></div>
     <div style="display:flex;justify-content:space-between;align-items:center;margin-top:12px;font-size:13px" class="mute">
       <span>Showing ${logs.length} of ${total} records</span>
@@ -367,6 +421,7 @@ async function pgAuditLogs(el) {
 
   const qIn = el.querySelector("#audit-q");
   qIn?.addEventListener("keydown", (e) => { if (e.key === "Enter") { f.q = qIn.value.trim(); f.offset = 0; pgAuditLogs(el); } });
+  el.querySelector("#audit-days")?.addEventListener("change", (e) => { f.days = +e.target.value || 0; f.offset = 0; pgAuditLogs(el); });
   el.querySelector("#audit-err")?.addEventListener("change", (e) => { f.errors = e.target.checked; f.offset = 0; pgAuditLogs(el); });
   el.querySelector("#audit-refresh")?.addEventListener("click", () => { f.q = qIn.value.trim(); pgAuditLogs(el); });
   el.querySelector("#audit-prev")?.addEventListener("click", () => { f.offset = Math.max(0, f.offset - f.limit); pgAuditLogs(el); });

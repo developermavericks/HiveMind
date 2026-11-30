@@ -256,7 +256,7 @@ export const csrfOk = (req) => {
 
 const PUBLIC_ASSETS = new Set(["/ui/login.css", "/ui/login.js", "/ui/logo.png", "/ui/wordmark.png", "/ui/intro.mp4"]);
 const MEMBER_DENY_GET = [/^\/api\/(integrations|system|usage|logs|quality|tuning|outcomes|forecast-accuracy|backtest|notifications|companies|authors|journalists|sources|leadership|admin)(\/|$)/, /^\/api\/audit\//];
-const MEMBER_WRITES = new Set(["/api/brief", "/api/brief/decide", "/api/audit/review", "/api/auth/logout", "/api/auth/password", "/api/clip", "/api/auth/geo", "/api/tickets"]);
+const MEMBER_WRITES = new Set(["/api/brief", "/api/brief/decide", "/api/audit/review", "/api/auth/logout", "/api/auth/password", "/api/clip", "/api/auth/geo", "/api/auth/ping", "/api/tickets"]);
 const alphabet = "abcdefghijkmnpqrstuvwxyzABCDEFGHJKLMNPQRSTUVWXYZ23456789";
 const tempPassword = () => Array.from(randomBytes(16), (b) => alphabet[b % alphabet.length]).join("");
 
@@ -341,6 +341,7 @@ export function createAuth({ store, log = () => {}, root, clientExists = null })
   try { db.exec("ALTER TABLE sessions ADD COLUMN lat REAL"); } catch {}
   try { db.exec("ALTER TABLE sessions ADD COLUMN lon REAL"); } catch {}
   try { db.exec("ALTER TABLE sessions ADD COLUMN geo_accuracy REAL"); } catch {}
+  try { db.exec("ALTER TABLE sessions ADD COLUMN current_page TEXT"); } catch {}
   try { db.exec("ALTER TABLE activity_log ADD COLUMN lat REAL"); } catch {}
   try { db.exec("ALTER TABLE activity_log ADD COLUMN lon REAL"); } catch {}
   try { db.exec("ALTER TABLE activity_log ADD COLUMN geo_accuracy REAL"); } catch {}
@@ -890,18 +891,21 @@ Check the client before approving; the person will only see that client's data.`
     if (req.method === "GET" && p === "/api/users") {
       flushActivityQueue(db);
       const now = Date.now(), onlineCutoff = now - 5 * 60e3;
-      const seenRows = db.prepare("SELECT user_id, MAX(last_seen) AS last_seen FROM sessions WHERE expires_at > ? GROUP BY user_id").all(now);
-      const seenMap = new Map(seenRows.map((r) => [r.user_id, r.last_seen]));
+      const seenRows = db.prepare("SELECT user_id, last_seen, current_page, ua FROM sessions WHERE expires_at > ? ORDER BY last_seen DESC").all(now);
+      const seenMap = new Map();
+      for (const r of seenRows) if (!seenMap.has(r.user_id)) seenMap.set(r.user_id, r);
       const actRows = db.prepare("SELECT user_id, action, ts FROM activity_log WHERE id IN (SELECT MAX(id) FROM activity_log GROUP BY user_id)").all();
       const actMap = new Map(actRows.map((r) => [r.user_id, r]));
       const users = db.prepare("SELECT id, name, email, role, status, created_at, last_login_at, company_id, client_requested FROM users ORDER BY created_at").all()
         .map((x) => {
-          const lastSeenAt = seenMap.get(x.id) || null;
+          const ses = seenMap.get(x.id);
+          const lastSeenAt = ses?.last_seen || null;
           const act = actMap.get(x.id);
           return {
             id: x.id, name: x.name, email: x.email, role: x.role, status: x.status,
             createdAt: x.created_at, lastLoginAt: x.last_login_at,
             lastSeenAt, online: !!(lastSeenAt && lastSeenAt >= onlineCutoff),
+            currentPage: ses?.current_page || null, ua: ses?.ua || null,
             lastAction: act?.action || null, lastActionAt: act?.ts || null,
             company: x.company_id || "bcg", clientRequested: x.client_requested || null
           };
@@ -909,9 +913,21 @@ Check the client before approving; the person will only see that client's data.`
       return send(res, 200, { users });
     }
     if (req.method !== "POST") return send(res, 405, { error: "Method not allowed" });
+    if (p === "/api/users/kick-all") {
+      const info = db.prepare("DELETE FROM sessions WHERE user_id != ?").run(u.id);
+      for (const [k, v] of sessionCache) if (v.user?.id !== u.id) sessionCache.delete(k);
+      audit("session_kick_all", u.email, clientIp(req), `signed out ${info.changes} other session(s)`);
+      return send(res, 200, { ok: true, count: info.changes });
+    }
     const b = await readJson(req), target = userById(String(b.id ?? ""));
     if (!target) return send(res, 404, { error: "Unknown user" });
     const action = p.slice("/api/users/".length), self = target.id === u.id, lastAdmin = target.role === "admin" && target.status === "active" && activeAdmins() <= 1;
+    if (action === "kick") {
+      if (self) return send(res, 400, { error: "Use Sign out to end your own session." });
+      dropSessions(target.id);
+      audit("session_kicked", target.email, clientIp(req), `by ${u.email}`);
+      return send(res, 200, { ok: true });
+    }
     if (action === "approve" || action === "enable") {
       db.prepare("UPDATE users SET status = 'active', failed_count = 0, locked_until = NULL WHERE id = ?").run(target.id); emailFails.delete(target.email);
       audit(action, target.email, clientIp(req), `by ${u.email}`); return send(res, 200, { ok: true });
@@ -1003,6 +1019,19 @@ Check the client before approving; the person will only see that client's data.`
         return send(res, 200, { ok: true, lat, lon });
       }
 
+      // Live 60s heartbeat with active screen name
+      if (req.method === "POST" && p === "/api/auth/ping") {
+        const b = await readJson(req);
+        const page = String(b.page || "").replace(/[^\w\s&/.-]/g, "").trim().slice(0, 60);
+        if (u._sid) {
+          const now = Date.now();
+          db.prepare("UPDATE sessions SET last_seen = ?, current_page = ? WHERE id_hash = ?").run(now, page || null, u._sid);
+          const cached = sessionCache.get(u._sid);
+          if (cached) cached.last_seen = now;
+        }
+        return send(res, 200, { ok: true });
+      }
+
       if (req.method === "GET" && p === "/api/admin/audit-logs") {
         flushActivityQueue(db);
         if (u.role !== "admin") { send(res, 403, { error: "Admin only" }); return true; }
@@ -1010,6 +1039,8 @@ Check the client before approving; the person will only see that client's data.`
         const offset = Math.max(0, +url.searchParams.get("offset") || 0);
         const userFilter = (url.searchParams.get("user") || "").trim();
         const errorsOnly = url.searchParams.get("errors") === "1";
+        const days = Math.max(0, Math.min(365, +url.searchParams.get("days") || 0));
+        const exportFmt = url.searchParams.get("export") || "";
         const where = [];
         const params = [];
         if (userFilter) {
@@ -1019,7 +1050,24 @@ Check the client before approving; the person will only see that client's data.`
         if (errorsOnly) {
           where.push("(error IS NOT NULL OR status_code >= 400)");
         }
+        if (days > 0) {
+          where.push("ts >= ?");
+          params.push(Date.now() - days * 86400e3);
+        }
         const whereClause = where.length ? "WHERE " + where.join(" AND ") : "";
+        if (exportFmt === "csv") {
+          const rows = db.prepare(`SELECT ts, name, email, company_id, action, method, path, status_code, duration_ms, ip, location, network, ua, error FROM activity_log ${whereClause} ORDER BY ts DESC LIMIT 5000`).all(...params);
+          const csvCell = (v) => `"${String(v ?? "").replace(/"/g, '""')}"`;
+          const header = ["Timestamp (IST)", "Name", "Email", "Client", "Action", "Method", "Path", "Status", "Duration (ms)", "IP", "Location", "Network", "Device / UA", "Error"];
+          const lines = [header.map(csvCell).join(",")];
+          for (const r of rows) {
+            const ist = new Date(r.ts).toLocaleString("en-IN", { timeZone: "Asia/Kolkata", hour12: false });
+            lines.push([ist, r.name, r.email, r.company_id, r.action, r.method, r.path, r.status_code, r.duration_ms, r.ip, r.location, r.network, r.ua, r.error].map(csvCell).join(","));
+          }
+          res.writeHead(200, { "content-type": "text/csv; charset=utf-8", "content-disposition": "attachment; filename=\"hivemind-audit-logs.csv\"", "cache-control": "no-store" });
+          res.end("\uFEFF" + lines.join("\r\n"));
+          return true;
+        }
         const logs = db.prepare(`SELECT * FROM activity_log ${whereClause} ORDER BY ts DESC LIMIT ? OFFSET ?`).all(...params, limit, offset);
         const countRow = db.prepare(`SELECT COUNT(*) as c FROM activity_log ${whereClause}`).get(...params);
         send(res, 200, { logs, total: countRow?.c || 0, limit, offset });
