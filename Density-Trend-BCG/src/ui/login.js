@@ -27,17 +27,22 @@
     for (const ms of [100, 500, 1500]) setTimeout(() => { if (!typed) pwIn.value = ""; }, ms);
   }
 
-  // The intro video plays once with the card hidden, then the card fades in over its last frame. A reload plays it again. The card appears at once for reduced
-  // motion or Data Saver, if the video cannot be loaded or autoplay is refused, and in any case a few seconds after the video should have ended.
+  // The intro video plays once a day with the card hidden, then the card fades in over its last frame. Returning from Google,
+  // password-reset links, reduced motion, Data Saver, or later visits the same day open the card straight away.
   const bg = $("bg"), START = 0.6;
+  const today = new Date().toLocaleDateString("en-CA");
+  let seenToday = false;
+  try { seenToday = localStorage.getItem("hm_intro_day") === today; } catch { /* storage blocked */ }
+  const skipIntro = !bg || !!resetToken || mode === "gclient" || urlParams.has("google") || seenToday;
   let shown = false;
   const reveal = () => { if (shown) return; shown = true; document.body.classList.remove("intro"); document.body.classList.add("after"); };
-  if (!bg || resetToken) { if (bg) { bg.pause?.(); bg.classList.add("off"); } reveal(); }
+  const off = () => { if (bg) { bg.pause?.(); bg.classList.add("off"); } reveal(); };
+  if (skipIntro) { off(); }
   else {
     const calm = matchMedia("(prefers-reduced-motion: reduce)").matches || navigator.connection?.saveData;
-    const off = () => { bg.pause?.(); bg.classList.add("off"); reveal(); };
     if (calm) off();
     else {
+      try { localStorage.setItem("hm_intro_day", today); } catch { /* storage blocked */ }
       bg.addEventListener("ended", reveal);
       bg.addEventListener("error", off);
       // The first 0.6 s of the clip is skipped (the #t=0.6 in the address does it; this covers a browser that ignores it).
