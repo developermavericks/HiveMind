@@ -280,7 +280,7 @@ async function pgUsers(el) {
   };
   const onlineCard = `<section class="card" style="margin-bottom:16px">
     <div style="display:flex;justify-content:space-between;align-items:center;gap:8px;flex-wrap:wrap;margin-bottom:8px">
-      <h3 style="margin:0">Online now (${onlineNow.length}) <span class="tiny mute" style="font-weight:400">· active in last 5 min · full history in <a href="#/settings/audit">Audit Logs</a></span></h3>
+      <h3 style="margin:0">Online now (${onlineNow.length}) <span class="tiny mute" style="font-weight:400">· active in last 5 min · full history in <a href="#/settings/audit-logs">Audit Logs</a></span></h3>
       <div style="display:flex;gap:8px;align-items:center">
         <label class="chk" style="font-size:12px"><input type="checkbox" id="users-auto" ${S.usersAutoRefresh ? "checked" : ""}> Auto-refresh (20s)</label>
         <button class="btn ghost sm" id="users-refresh">Refresh</button>

@@ -46,7 +46,7 @@ const PAGES = {
   support: { name: "Report Issue", title: "Support & Issue Tracking", sub: "Report an issue, request a feature, or raise questions to the administrator", fn: (el) => pgSupport(el) },
   settings: { name: "Settings", title: "Settings", sub: "Keys, system, run logs and usage", tabs: [
     { k: "integrations", t: "Integrations & keys", sub: "API keys, on/off switches and connection tests", fn: (el) => pgSettings(el) },
-    { k: "system", t: "System", sub: "This machine, the local model and the LLM fallback", fn: (el) => pgSettings(el) },
+    // { k: "system", t: "System", sub: "This machine, the local model and the LLM fallback", fn: (el) => pgSettings(el) },
     { k: "logs", t: "Run logs", sub: "Every automated and manual run, with what it collected and whether it worked", fn: (el) => pgLogs(el) },
     { k: "tickets", t: "Tickets & Support", admin: true, sub: "Review user tickets, bug reports, and requests", fn: (el) => pgAdminTickets(el) },
     { k: "audit-logs", t: "User Audit Trail", admin: true, sub: "Who used what, when, IP address, Wi-Fi / ISP, location, and errors", fn: (el) => pgAuditLogs(el) },
