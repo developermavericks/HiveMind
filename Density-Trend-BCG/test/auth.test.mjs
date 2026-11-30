@@ -255,9 +255,14 @@ test("auth: forgot password only emails the link, and the new password must diff
   const t = await boot();
   try {
     await t.call("POST", "/api/auth/signup", { name: "Ada", email: "ada@x.com", password: PW });
+    const unk = await t.call("POST", "/api/auth/forgot-password", { email: "nobody@x.com" });
+    assert.equal(unk.status, 404);
+    assert.equal((await unk.json()).code, "not_registered");
     const f = await t.call("POST", "/api/auth/forgot-password", { email: "ada@x.com" });
     assert.equal(f.status, 200);
-    assert.equal((await f.json()).resetUrl, undefined); // the link never comes back to the browser, only by email
+    const fj = await f.json();
+    assert.equal(fj.resetUrl, undefined); // the link never comes back to the browser, only by email
+    assert.match(fj.message, /A password reset link has been sent/);
     // stand in for the emailed link: put a known token in place of the one that was mailed
     const { DatabaseSync } = await import("node:sqlite");
     const { createHash } = await import("node:crypto");

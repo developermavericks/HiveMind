@@ -219,7 +219,10 @@
       try {
         const r = await post("/api/auth/forgot-password", { email });
         if (r.ok) {
-          say(r.data.message || "If that email is registered, a reset link has been sent to it. Check your inbox.", true);
+          say(r.data.message || "A password reset link has been sent to your email. Check your inbox.", true);
+        } else if (r.data.code === "not_registered") {
+          say(`${r.data.error} <button type="button" class="text-link" id="go-signup">Sign up</button>`, false, true);
+          $("go-signup")?.addEventListener("click", () => { mode = "signup"; render(); $("name").focus(); });
         } else {
           say(r.data.error || "Could not request password reset. Please try again.");
         }

@@ -718,8 +718,16 @@ Check the client before approving; the person will only see that client's data.`
     if (!email || !EMAIL_RE.test(email)) return send(res, 400, { error: "Enter a valid email address." });
 
     const user = userByEmail(email);
+    if (!user) {
+      audit("forgot_password_unknown", email, ip);
+      return send(res, 404, { error: "This email isn't registered yet.", code: "not_registered" });
+    }
+    if (user.status !== "active" && user.status !== "pending") {
+      audit("forgot_password_disabled", email, ip);
+      return send(res, 403, { error: "This account is disabled. Contact the administrator." });
+    }
     let resetUrl = null;
-    if (user && (user.status === "active" || user.status === "pending")) {
+    {
       const waiting = user.status === "pending";
       const token = randomBytes(24).toString("hex");
       const tokenHash = sha256(token);
@@ -753,7 +761,7 @@ Check the client before approving; the person will only see that client's data.`
 
     return send(res, 200, {
       ok: true,
-      message: "If that email is registered, a reset link has been sent to it. Check your inbox (and spam folder)."
+      message: "A password reset link has been sent to your email. Check your inbox (and spam folder)."
     });
   }
 
