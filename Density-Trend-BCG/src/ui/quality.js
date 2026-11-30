@@ -241,6 +241,7 @@ async function pgUsers(el) {
   const d = await api("/api/users").catch((e) => ({ error: e.message }));
   if (d.error) { el.innerHTML = banner("bad", `<b>Could not load users.</b> ${esc(d.error)}`); return; }
   const users = d.users ?? [], pending = users.filter((u) => u.status === "pending"), rest = users.filter((u) => u.status !== "pending");
+  const onlineNow = users.filter((u) => u.online);
   const st = (s) => `<span class="pill ${s === "active" ? "p-ok" : s === "pending" ? "p-medium" : "p-muted"}">${esc(s)}</span>`;
   const companies = S.status?.companies || [{ id: "bcg", name: "BCG" }];
   // a client typed at sign-up that is not set up yet is still shown (and selected), so it is never silently replaced by BCG
@@ -249,7 +250,7 @@ async function pgUsers(el) {
   const row = (u) => {
     const unknownClient = u.company && !companies.some((c) => c.id === u.company);
     return `<tr>
-    <td class="b">${esc(u.name || "–")}<div class="small mute">${esc(u.email)}</div></td>
+    <td class="b">${esc(u.name || "–")}${u.online ? ` <span class="pill p-ok dot" style="margin-left:4px">Online</span>` : ""}<div class="small mute">${esc(u.email)}</div></td>
     <td>${st(u.status)}</td>
     <td>${esc(u.role)}</td>
     <td>
@@ -257,7 +258,7 @@ async function pgUsers(el) {
       ${u.clientRequested ? `<div class="tiny mute" style="margin-top:3px">Typed: <b>${esc(u.clientRequested)}</b></div>` : ""}
       ${unknownClient ? `<div class="tiny" style="color:var(--warn);margin-top:2px">Not configured yet</div>` : ""}
     </td>
-    <td class="small">${u.lastLoginAt ? esc(dt(u.lastLoginAt)) : "never"}</td>
+    <td class="small">${u.lastLoginAt ? esc(dt(u.lastLoginAt)) : "never"}${u.lastAction ? `<div class="tiny mute">${esc(u.lastAction)}${u.lastActionAt ? ` · ${esc(ago(u.lastActionAt))}` : ""}</div>` : ""}</td>
     <td class="r" style="white-space:nowrap">
       ${u.status === "pending" ? `<button class="btn sm" data-a="approve" data-id="${esc(String(u.id))}">Approve</button> ` : ""}
       ${u.status === "active" ? `<button class="btn ghost sm" data-a="${u.role === "admin" ? "member" : "admin"}" data-id="${esc(String(u.id))}">${u.role === "admin" ? "Make member" : "Make admin"}</button> <button class="btn ghost sm" data-a="reset" data-id="${esc(String(u.id))}">Reset password</button> ` : ""}
@@ -265,9 +266,25 @@ async function pgUsers(el) {
     </td>
   </tr>`;
   };
+  const onlineCard = `<section class="card" style="margin-bottom:16px">
+    <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:8px">
+      <h3 style="margin:0">Online now (${onlineNow.length}) <span class="tiny mute" style="font-weight:400">· active in last 5 min · full history in <a href="#/settings/audit">Audit Logs</a></span></h3>
+      <button class="btn ghost sm" id="users-refresh">Refresh</button>
+    </div>
+    ${onlineNow.length ? `<div class="tw" style="max-height:none"><table class="t"><thead><tr><th>Person</th><th>Client</th><th>Role</th><th>Doing right now</th><th>Last active</th></tr></thead><tbody>${onlineNow.map((u) => `<tr>
+      <td class="b"><span class="pill p-ok dot">Online</span> ${esc(u.name || u.email)} <span class="tiny mute">${esc(u.email)}</span></td>
+      <td>${esc((u.company || "bcg").toUpperCase())}</td>
+      <td>${esc(u.role)}</td>
+      <td class="small">${esc(u.lastAction || "Signed in")}</td>
+      <td class="small mute">${u.lastSeenAt ? esc(ago(u.lastSeenAt)) : "now"}</td>
+    </tr>`).join("")}</tbody></table></div>` : `<div class="small mute">No one else is active in the last 5 minutes.</div>`}
+  </section>`;
   el.innerHTML = `<div class="sec-h"><div><h2>Users & Client Scoping</h2><p>Control user accounts, permissions, and restrict each member strictly to their assigned client organisation.</p></div></div>
+    ${onlineCard}
     ${pending.length ? `<section class="card" style="border-color:var(--warn);margin-bottom:16px"><h3>Waiting for approval (${pending.length})</h3><div class="tw" style="max-height:none"><table class="t"><thead><tr><th>Person</th><th>Status</th><th>Role</th><th>Assign Client</th><th>Last sign-in</th><th></th></tr></thead><tbody>${pending.map(row).join("")}</tbody></table></div></section>` : ""}
     <section class="card"><div class="tw" style="max-height:none"><table class="t"><thead><tr><th>Person</th><th>Status</th><th>Role</th><th>Assigned Client</th><th>Last sign-in</th><th>Actions</th></tr></thead><tbody>${rest.map(row).join("") || `<tr><td colspan="6" class="mute">No other users.</td></tr>`}</tbody></table></div></section>`;
+  const refBtn = document.getElementById("users-refresh");
+  if (refBtn) refBtn.onclick = () => pgUsers(el);
   
   $$(".sel-co", el).forEach((sel) => {
     sel.onchange = async () => {

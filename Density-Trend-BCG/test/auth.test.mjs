@@ -76,6 +76,9 @@ test("auth: first account is the admin, later ones wait for approval, and the wh
     assert.equal((await (await t.call("GET", "/api/auth/me", undefined, adminC)).json()).user.role, "admin");
     // admin sees the pending user and approves
     const list = (await (await t.call("GET", "/api/users", undefined, adminC)).json()).users;
+    const ada = list.find((u) => u.email === "ada@x.com");
+    assert.equal(ada.online, true);
+    assert.ok(ada.lastSeenAt > 0);
     const bob = list.find((u) => u.email === "bob@x.com");
     assert.equal(bob.status, "pending");
     assert.equal((await t.call("POST", "/api/users/approve", { id: bob.id }, adminC)).status, 200);

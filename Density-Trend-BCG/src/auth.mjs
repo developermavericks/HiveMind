@@ -888,8 +888,24 @@ Check the client before approving; the person will only see that client's data.`
 
   async function adminUsers(req, res, p, u) {
     if (req.method === "GET" && p === "/api/users") {
+      flushActivityQueue(db);
+      const now = Date.now(), onlineCutoff = now - 5 * 60e3;
+      const seenRows = db.prepare("SELECT user_id, MAX(last_seen) AS last_seen FROM sessions WHERE expires_at > ? GROUP BY user_id").all(now);
+      const seenMap = new Map(seenRows.map((r) => [r.user_id, r.last_seen]));
+      const actRows = db.prepare("SELECT user_id, action, ts FROM activity_log WHERE id IN (SELECT MAX(id) FROM activity_log GROUP BY user_id)").all();
+      const actMap = new Map(actRows.map((r) => [r.user_id, r]));
       const users = db.prepare("SELECT id, name, email, role, status, created_at, last_login_at, company_id, client_requested FROM users ORDER BY created_at").all()
-        .map((x) => ({ id: x.id, name: x.name, email: x.email, role: x.role, status: x.status, createdAt: x.created_at, lastLoginAt: x.last_login_at, company: x.company_id || "bcg", clientRequested: x.client_requested || null }));
+        .map((x) => {
+          const lastSeenAt = seenMap.get(x.id) || null;
+          const act = actMap.get(x.id);
+          return {
+            id: x.id, name: x.name, email: x.email, role: x.role, status: x.status,
+            createdAt: x.created_at, lastLoginAt: x.last_login_at,
+            lastSeenAt, online: !!(lastSeenAt && lastSeenAt >= onlineCutoff),
+            lastAction: act?.action || null, lastActionAt: act?.ts || null,
+            company: x.company_id || "bcg", clientRequested: x.client_requested || null
+          };
+        });
       return send(res, 200, { users });
     }
     if (req.method !== "POST") return send(res, 405, { error: "Method not allowed" });
