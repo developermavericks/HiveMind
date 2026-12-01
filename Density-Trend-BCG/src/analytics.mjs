@@ -684,7 +684,8 @@ export class Analytics {
           ang.mdp = { id: chosen.id, name: chosen.name, designation: chosen.designation || "", practice: chosen.primarySector || chosen.practiceArea || "", reason: ang.aiMdpWhy || `Leads BCG's ${chosen.primarySector || "related"} practice.`, exact: true, byAi: true };
           ang.mdpAlt = null; continue;
         }
-        if (ang.aiMdpId || ang.aiWritten) continue; // the AI judged this event (no sure pick, or not backed by the profile): show no name
+        continue; // only a sure AI pick backed by the partner's profile is shown; no word-matching guesses on cards (1 Dec review: they named partners on crime/celebrity news)
+        // eslint-disable-next-line no-unreachable
         const picks = bestMdpsFor(mdps, { sector: ang.practice, topic: name, angle: `${ang.title || ""} ${ang.thesis || ""} ${(ang.boardroomQuestions || []).join(" ")}`, why: ang.pitch || "", stories: cl.stories });
         // Without an AI judgement: only an exact match (the partner's own specialty is in the story), never a guess or an "A or B".
         ang.mdp = picks[0] && picks[0].exact && !(picks[0].tied?.length > 1) ? picks[0] : null;
