@@ -413,6 +413,8 @@ Write ONE angle per event that a Managing Director could publish in a business n
 - questions: exactly 5 short boardroom questions this event raises for CEOs and boards in that practice area. Specific to this event, not generic.
 - pitch: 1 sentence an editor would read: why this piece, why now.
 - audience: who should read it (max 12 words).
+- author: the id of the ONE BCG partner from the PARTNERS list who is the best author for this piece, judged on what the event is really about (its business meaning, not only shared words) against each partner's practice and specialties. Use only an id from the list. Leave it empty if nobody fits.
+- author_why: 1 sentence: why this partner fits this specific event (refer to their practice or specialty).
 Use only facts in the stories. Do not invent numbers, names or quotes. Plain, professional English.
 Return every event exactly once. Call the record_angles tool exactly once.`;
 export const eventAngleTool = {
@@ -421,21 +423,24 @@ export const eventAngleTool = {
   input_schema: {
     type: "object", required: ["items"],
     properties: { items: { type: "array", items: { type: "object", required: ["n", "title", "thesis", "questions", "pitch"],
-      properties: { n: { type: "integer" }, title: { type: "string" }, thesis: { type: "string" }, questions: { type: "array", items: { type: "string" } }, pitch: { type: "string" }, audience: { type: "string" } } } } },
+      properties: { n: { type: "integer" }, title: { type: "string" }, thesis: { type: "string" }, questions: { type: "array", items: { type: "string" } }, pitch: { type: "string" }, audience: { type: "string" }, author: { type: "string" }, author_why: { type: "string" } } } } },
   },
 };
-export const eventAngleUser = (batch) => batch.map((e, i) => `${i + 1}. Topic: ${e.topic} | Practice: ${e.practice} | Event type: ${e.kind} | Where: ${e.location}\n` +
+// The partner list is sent once per batch: id | name | practice | specialties (names and practice only, no contact details).
+export const partnerList = (partners = []) => partners.length ? "PARTNERS (id | name | practice | specialties):\n" + partners.map((p) => `- ${p.id} | ${p.name} | ${p.primarySector || p.practiceArea || ""} | ${(p.themes || []).slice(0, 6).join("; ")}`).join("\n") + "\n\nEVENTS:\n" : "";
+export const eventAngleUser = (batch, partners = []) => partnerList(partners) + batch.map((e, i) => `${i + 1}. Topic: ${e.topic} | Practice: ${e.practice} | Event type: ${e.kind} | Where: ${e.location}\n` +
   e.stories.slice(0, 6).map((st) => `   - ${st.title}${st.summary && st.summary !== st.title ? ` (${String(st.summary).slice(0, 220)})` : ""}`).join("\n")).join("\n\n");
 // Keeps only complete answers: a title, a thesis and at least 3 questions; trims every field.
-export function normalizeEventAngles(raw, batch) {
-  const out = [];
+export function normalizeEventAngles(raw, batch, partners = []) {
+  const out = [], ids = new Set(partners.map((p) => String(p.id)));
   for (const x of Array.isArray(raw?.items) ? raw.items : []) {
     const n = +x?.n;
     if (!Number.isInteger(n) || n < 1 || n > batch.length) continue;
     const questions = (Array.isArray(x.questions) ? x.questions : []).map((q) => str(q, 300)).filter(Boolean).slice(0, 5);
     const title = str(x.title, 160), thesis = str(x.thesis, 700);
     if (!title || !thesis || questions.length < 3) continue;
-    out.push({ n, title, thesis, questions, pitch: str(x.pitch, 400), audience: str(x.audience, 160) });
+    const author = ids.has(String(x.author ?? "").trim()) ? String(x.author).trim() : null; // a name not on the list is ignored, never shown
+    out.push({ n, title, thesis, questions, pitch: str(x.pitch, 400), audience: str(x.audience, 160), author, authorWhy: author ? str(x.author_why, 300) : "" });
   }
   return out;
 }
@@ -900,9 +905,9 @@ export class Reader {
   }
 
   // events: [{ topic, practice, kind, location, stories: [{ title, summary }] }]. Returns [{ n, title, thesis, questions, pitch, audience }].
-  async writeEventAngles(events) {
-    const raw = await this.#call(eventAngleSystem, eventAngleTool, eventAngleUser(events), 300 + events.length * 450, { prefer: this.routeFor("eventAngle") });
-    return normalizeEventAngles(raw, events);
+  async writeEventAngles(events, partners = []) {
+    const raw = await this.#call(eventAngleSystem, eventAngleTool, eventAngleUser(events, partners), 300 + events.length * 520, { prefer: this.routeFor("eventAngle") });
+    return normalizeEventAngles(raw, events, partners);
   }
 
   async brief(input) {

@@ -209,3 +209,14 @@ test("pitch: each Trends story card gets the best-fitting BCG partner by name (s
   assert.ok(pick.every((p) => !("email" in p) && !("phone" in p)), "names and titles only");
   assert.equal(bestMdpsFor(mdps, { sector: "Sports", topic: "cricket", angle: "IPL auction", stories: [{ title: "IPL auction record" }] }).length, 0);
 });
+
+test("event angles: the AI's partner pick is kept only when it is an id from BCG's list (a made-up name is dropped)", async () => {
+  const { normalizeEventAngles, eventAngleUser } = await import("../src/llm.mjs");
+  const partners = [{ id: "p1", name: "A Partner", primarySector: "Energy", themes: ["Green Hydrogen"] }, { id: "p2", name: "B Partner", primarySector: "Healthcare", themes: ["Pharma"] }];
+  const batch = [{ topic: "hydrogen", practice: "Energy", kind: "policy", location: "India", stories: [{ title: "Green hydrogen hub" }] }, { topic: "x", practice: "Energy", kind: "policy", location: "India", stories: [{ title: "y" }] }];
+  assert.match(eventAngleUser(batch, partners), /PARTNERS \(id \| name \| practice \| specialties\):\n- p1 \| A Partner \| Energy \| Green Hydrogen/);
+  const q = ["a?", "b?", "c?"];
+  const out = normalizeEventAngles({ items: [{ n: 1, title: "T", thesis: "S", questions: q, author: "p1", author_why: "Energy partner focused on hydrogen." }, { n: 2, title: "T2", thesis: "S2", questions: q, author: "Somebody Invented", author_why: "x" }] }, batch, partners);
+  assert.equal(out[0].author, "p1"); assert.match(out[0].authorWhy, /hydrogen/);
+  assert.equal(out[1].author, null); assert.equal(out[1].authorWhy, "");
+});

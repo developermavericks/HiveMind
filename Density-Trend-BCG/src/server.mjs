@@ -30,6 +30,7 @@ import { buildQuery, fetchCounts, socialStats } from "./social.mjs";
 import { refreshIndiaTrends, getIndiaTrends, getTrends, refreshTrends, matchOpportunityTrend } from "./xtrends.mjs";
 import { syncJournalists, DEFAULT_URL as JOURNALISTS_URL } from "./journalists.mjs";
 import { refreshHot } from "./hot.mjs";
+import { loadBcgMdps } from "./pitch.mjs";
 import { dedupePass } from "./quality.mjs";
 import { usageReport } from "./usage.mjs";
 import { writeFileAtomic } from "./atomic.mjs";
@@ -318,12 +319,13 @@ export async function serve({ root, bcg, port = 8788, host = process.env.HIVEMIN
       if (!cands.length) return { skipped: "no new events without an angle" };
       id = store.startJob({ kind: "event-angles", trigger, summary: "" });
       const size = Math.max(1, ec.batch ?? 5);
+      const partners = loadBcgMdps(root); // the AI also picks the best BCG partner (by id from this list) for each event
       for (let i = 0; i < cands.length && !closed; i += size) {
         const batch = cands.slice(i, i + size);
-        let res; try { res = await reader.writeEventAngles(batch); } catch (e) { badBatches++; lastError = e.message; continue; }
+        let res; try { res = await reader.writeEventAngles(batch, partners); } catch (e) { badBatches++; lastError = e.message; continue; }
         for (const r of res) {
           const ev = batch[r.n - 1];
-          store.putEventAngle({ storyKey: ev.anchorKey, topic: ev.topicKey, kind: ev.kind, title: r.title, thesis: r.thesis, questions: r.questions, pitch: r.pitch, audience: r.audience, model: reader.label || null });
+          store.putEventAngle({ storyKey: ev.anchorKey, topic: ev.topicKey, kind: ev.kind, title: r.title, thesis: r.thesis, questions: r.questions, pitch: r.pitch, audience: r.audience, model: reader.label || null, mdpId: r.author, mdpWhy: r.authorWhy || null });
           written++;
         }
       }

@@ -1284,3 +1284,7 @@ html[data-role="member"] #msoc, html[data-role="member"] #msi details, html[data
 .pitch-search-clean input{background:var(--surface);border:1px solid var(--line);outline:none;height:34px}
 .pitch-search-clean input:focus{border-color:var(--brand);box-shadow:0 0 0 3px color-mix(in srgb,var(--brand) 18%,transparent)}
 .pitch-kpi-item{align-items:center}
+
+/* "?" next to the suggested BCG partner on Trends story cards: hover (or focus) shows why they fit */
+.mdp-why { display: inline-flex; align-items: center; justify-content: center; width: 16px; height: 16px; margin-left: 6px; border-radius: 50%; border: 1px solid currentColor; font-size: 10px; font-weight: 700; line-height: 1; cursor: help; opacity: .7; }
+.mdp-why:hover, .mdp-why:focus { opacity: 1; outline: none; }

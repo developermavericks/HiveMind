@@ -232,6 +232,7 @@ function buildTopicEventClusters(items, labelName, match = null, saved = new Map
         targetOutlets: topOutlets(cl.stories),
         pitch: ai.pitch,
         aiWritten: true,
+        aiMdpId: ai.mdpId || null, aiMdpWhy: ai.mdpWhy || null,
       }] : [
       {
         id: `${cl.id}-mdp-1`,
@@ -654,6 +655,11 @@ export class Analytics {
     if (companyId === "bcg") {
       const mdps = loadBcgMdps();
       if (mdps.length) for (const cl of eventClusters) for (const ang of cl.mdpAngles || []) {
+        const chosen = ang.aiMdpId && mdps.find((p) => String(p.id) === String(ang.aiMdpId));
+        if (chosen) { // picked by the AI from the event's meaning (when its angle was written)
+          ang.mdp = { id: chosen.id, name: chosen.name, designation: chosen.designation || "", practice: chosen.primarySector || chosen.practiceArea || "", reason: ang.aiMdpWhy || `Leads BCG's ${chosen.primarySector || "related"} practice.`, exact: true, byAi: true };
+          ang.mdpAlt = null; continue;
+        }
         const picks = bestMdpsFor(mdps, { sector: ang.practice, topic: name, angle: `${ang.title || ""} ${ang.thesis || ""} ${(ang.boardroomQuestions || []).join(" ")}`, why: ang.pitch || "", stories: cl.stories });
         ang.mdp = picks[0] || null; ang.mdpAlt = picks[1] || null;
       }

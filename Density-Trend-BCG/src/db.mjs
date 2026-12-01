@@ -176,15 +176,17 @@ export class Store {
         story_key TEXT PRIMARY KEY, topic TEXT NOT NULL, kind TEXT, title TEXT NOT NULL, thesis TEXT, questions TEXT NOT NULL DEFAULT '[]',
         pitch TEXT, audience TEXT, model TEXT, created_at INTEGER NOT NULL);
       CREATE INDEX IF NOT EXISTS event_angles_at ON event_angles(created_at);`);
+    try { this.db.exec("ALTER TABLE event_angles ADD COLUMN mdp_id TEXT"); } catch { /* already there */ }   // BCG partner the AI chose for this event
+    try { this.db.exec("ALTER TABLE event_angles ADD COLUMN mdp_why TEXT"); } catch { /* already there */ }
   }
 
   // Refresh the query planner's statistics before closing, so indexes keep being chosen well as the data grows.
   // ---- AI-written op-ed angles per event ----
-  putEventAngle({ storyKey, topic, kind = null, title, thesis = "", questions = [], pitch = "", audience = "", model = null, at = Date.now() }) {
-    this.db.prepare(`INSERT INTO event_angles (story_key, topic, kind, title, thesis, questions, pitch, audience, model, created_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+  putEventAngle({ storyKey, topic, kind = null, title, thesis = "", questions = [], pitch = "", audience = "", model = null, at = Date.now(), mdpId = null, mdpWhy = null }) {
+    this.db.prepare(`INSERT INTO event_angles (story_key, topic, kind, title, thesis, questions, pitch, audience, model, created_at, mdp_id, mdp_why) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
       ON CONFLICT(story_key) DO UPDATE SET topic = excluded.topic, kind = excluded.kind, title = excluded.title, thesis = excluded.thesis, questions = excluded.questions,
-      pitch = excluded.pitch, audience = excluded.audience, model = excluded.model, created_at = excluded.created_at`)
-      .run(storyKey, topic, kind, title, thesis, JSON.stringify(questions), pitch, audience, model, at);
+      pitch = excluded.pitch, audience = excluded.audience, model = excluded.model, created_at = excluded.created_at, mdp_id = excluded.mdp_id, mdp_why = excluded.mdp_why`)
+      .run(storyKey, topic, kind, title, thesis, JSON.stringify(questions), pitch, audience, model, at, mdpId, mdpWhy);
   }
   // Saved angles for any of these story keys: Map story_key -> angle.
   eventAnglesFor(keys) {
@@ -193,7 +195,7 @@ export class Store {
       const part = list.slice(i, i + 500);
       for (const r of this.db.prepare(`SELECT * FROM event_angles WHERE story_key IN (${part.map(() => "?").join(",")})`).all(...part)) {
         let questions = []; try { questions = JSON.parse(r.questions); } catch { /* keep empty */ }
-        out.set(r.story_key, { title: r.title, thesis: r.thesis, questions, pitch: r.pitch, audience: r.audience, kind: r.kind, model: r.model, at: r.created_at });
+        out.set(r.story_key, { title: r.title, thesis: r.thesis, questions, pitch: r.pitch, audience: r.audience, kind: r.kind, model: r.model, at: r.created_at, mdpId: r.mdp_id || null, mdpWhy: r.mdp_why || null });
       }
     }
     return out;

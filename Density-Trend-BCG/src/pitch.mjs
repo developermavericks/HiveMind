@@ -322,7 +322,20 @@ export function bestMdpsFor(mdps, { sector = "", topic = "", angle = "", why = "
     .map((m) => { const fit = scoreMdpFit(m, opp); return { m, fit, exact: /Theme match|Keywords matched/.test(fit.why) }; })
     .filter((x) => x.fit.fitScore >= min)
     .sort((a, b) => b.fit.fitScore - a.fit.fitScore || Number(b.exact) - Number(a.exact) || String(a.m.name).localeCompare(String(b.m.name)));
-  const out = (x) => ({ id: x.m.id, name: x.m.name, designation: x.m.designation || "", practice: x.m.primarySector || x.m.practiceArea || "", fit: x.fit.fitScore, tier: x.fit.fitTier, why: x.fit.why, exact: x.exact });
+  const reason = (x) => {
+    const parts = String(x.fit.why || "").split(" • "), out = [];
+    for (const p of parts) {
+      let m;
+      if ((m = p.match(/^Primary Practice match: (.+)$/))) out.push(`Leads BCG's ${m[1]} practice, the area of this story.`);
+      else if ((m = p.match(/^Cross-practice relevance: (.+)$/))) out.push(`Also covers ${m[1]}, the area of this story.`);
+      else if (/^Macro \/ Leadership mandate/.test(p)) out.push("Senior BCG leader who writes on big economic and policy topics.");
+      else if ((m = p.match(/^Sector link \(([^,]+),/))) out.push(`Linked to ${m[1]}, a related area of this story.`);
+      else if ((m = p.match(/^Theme match: "(.+)"$/))) out.push(`Specialises in "${m[1]}", which this story is about.`);
+      else if ((m = p.match(/^Keywords matched: (.+)$/))) { const w = m[1].split(/,\s*/).filter((x) => x.length > 3); if (w.length) out.push(`The story mentions their focus areas: ${w.join(", ")}.`); }
+    }
+    return out.join(" ") || `Works in ${x.m.primarySector || "a related practice"}.`;
+  };
+  const out = (x) => ({ id: x.m.id, name: x.m.name, designation: x.m.designation || "", practice: x.m.primarySector || x.m.practiceArea || "", fit: x.fit.fitScore, tier: x.fit.fitTier, why: x.fit.why, reason: reason(x), exact: x.exact });
   const top = scored[0];
   const tied = top && !top.exact ? scored.filter((x) => x.fit.fitScore === top.fit.fitScore && !x.exact).map(out) : [];
   const picks = scored.slice(0, limit).map(out);
