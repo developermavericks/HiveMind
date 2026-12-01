@@ -739,10 +739,21 @@ export async function serve({ root, bcg, port = 8788, host = process.env.HIVEMIN
   const VIEW_WAIT_MS = Math.max(5e3, +process.env.HIVEMIND_VIEW_WAIT_MS || 300e3); // how long a helper may take on one view
   let wseq = 0;
 
+  // A helper that stops (e.g. it ran out of memory) is started again after a short pause; without this, every page
+  // would be built on the server's own thread until the next restart (30 Nov: helper out of memory at 21:50, slow pages next day).
+  const respawns = [];
   const dropWorker = (w, why) => {
     if (why) log(`view worker ${w.id} stopped (${why})`);
     const idx = workers.indexOf(w);
     if (idx !== -1) workers.splice(idx, 1);
+    if (idx !== -1 && !closed) {
+      const now = Date.now();
+      while (respawns.length && now - respawns[0] > 3600e3) respawns.shift();
+      respawns.push(now);
+      const delay = Math.min(60e3, 2e3 * 2 ** Math.max(0, respawns.length - 1)); // 2 s, 4 s, 8 s … at most 1 min
+      log(`view worker ${w.id}: starting again in ${Math.round(delay / 1000)} s (${respawns.length} restart(s) in the last hour)`);
+      setTimeout(() => { if (!closed && !workers.some((x) => x.id === w.id)) spawnWorker(w.id); }, delay).unref?.();
+    }
     for (const [id, req] of wait.entries()) {
       if (req.workerId === w.id) {
         clearTimeout(req.t);
@@ -756,7 +767,7 @@ export async function serve({ root, bcg, port = 8788, host = process.env.HIVEMIN
     try {
       const w = new Worker(new URL("./viewworker.mjs", import.meta.url), {
         workerData: { root },
-        resourceLimits: { maxOldGenerationSizeMb: 4096 }
+        resourceLimits: { maxOldGenerationSizeMb: Math.max(1024, +process.env.HIVEMIND_WORKER_HEAP_MB || 5120) } // was 4096; the data grows ~3-4k stories a day
       });
       w.id = id;
       w.active = 0;
@@ -1579,5 +1590,6 @@ export async function serve({ root, bcg, port = 8788, host = process.env.HIVEMIN
 
   await new Promise((resolve, reject) => { server.once("error", reject); server.listen(port, host, resolve); });
   log(`Dashboard: http://${host === "0.0.0.0" ? "127.0.0.1" : host}:${port}${host === "0.0.0.0" ? " (listening on all interfaces: allowed hosts are set by HIVEMIND_ALLOWED_HOSTS)" : ""}`);
+  server.helpers = () => workers.map((w) => ({ id: w.id, ready: w.ready, worker: w })); // for tests and checks: the running page helpers
   return server;
 }

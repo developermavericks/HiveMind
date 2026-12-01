@@ -448,8 +448,15 @@ test("auth: ping updates currentPage, kick/kick-all end sessions, and audit logs
     await t.call("POST", "/api/users/approve", { id: bobId }, adminC);
     const bobC = t.cookieOf(await t.call("POST", "/api/auth/login", { email: "bob@x.com", password: PW }));
 
-    // Bob sends heartbeat with current screen
+    // Bob sends heartbeat with current screen. It shows him online but is NOT activity: last_seen (the 30-minute idle sign-out) does not move.
+    const { DatabaseSync } = await import("node:sqlite");
+    const seen = () => { const d = new DatabaseSync(join(t.root, "data", "hivemind.db")); try { return d.prepare("SELECT s.last_seen, s.ping_at FROM sessions s JOIN users u ON u.id = s.user_id WHERE u.email = ?").get("bob@x.com"); } finally { d.close(); } };
+    const before = seen();
+    await new Promise((r) => setTimeout(r, 20));
     assert.equal((await t.call("POST", "/api/auth/ping", { page: "Opportunities" }, bobC)).status, 200);
+    const after = seen();
+    assert.equal(after.last_seen, before.last_seen, "the heartbeat must not keep an idle session alive");
+    assert.ok(after.ping_at > before.last_seen, "the heartbeat is recorded for the online list");
     const users = (await (await t.call("GET", "/api/users", undefined, adminC)).json()).users;
     const bobRow = users.find((u) => u.email === "bob@x.com");
     assert.equal(bobRow.online, true);
@@ -473,5 +480,25 @@ test("auth: ping updates currentPage, kick/kick-all end sessions, and audit logs
     assert.match(csv.headers.get("content-type"), /text\/csv/);
     const csvText = await csv.text();
     assert.match(csvText, /"Timestamp \(IST\)","Name","Email"/);
+    // a typed name that starts like a spreadsheet formula is exported as text
+    await t.call("POST", "/api/auth/signup", { name: "=HYPERLINK(1)", email: "eve@x.com", password: PW, client: "BCG" });
+    const eveId = (await (await t.call("GET", "/api/users", undefined, adminC)).json()).users.find((u) => u.email === "eve@x.com").id;
+    await t.call("POST", "/api/users/approve", { id: eveId }, adminC);
+    const eveC = t.cookieOf(await t.call("POST", "/api/auth/login", { email: "eve@x.com", password: PW }));
+    await t.call("GET", "/api/overview?company=bcg", undefined, eveC);
+    const csv2 = await (await t.call("GET", "/api/admin/audit-logs?export=csv", undefined, adminC)).text();
+    assert.ok(!/(^|,)"=HYPERLINK/m.test(csv2), "no cell may start with =");
+    if (csv2.includes("HYPERLINK")) assert.match(csv2, /"'=HYPERLINK\(1\)"/);
+  } finally { t.close(); }
+});
+
+test("server: a page helper that stops is started again by itself", async () => {
+  const t = await boot();
+  try {
+    const waitFor = async (ok, ms = 20000) => { const end = Date.now() + ms; while (Date.now() < end) { if (ok()) return true; await new Promise((r) => setTimeout(r, 100)); } return false; };
+    assert.ok(await waitFor(() => t.server.helpers().some((h) => h.ready)), "a helper starts");
+    const before = t.server.helpers().length;
+    await t.server.helpers()[0].worker.terminate(); // what an out-of-memory stop looks like to the server
+    assert.ok(await waitFor(() => t.server.helpers().length === before && t.server.helpers().every((h) => h.ready)), "the helper is back and ready");
   } finally { t.close(); }
 });

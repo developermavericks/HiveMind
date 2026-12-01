@@ -342,6 +342,7 @@ export function createAuth({ store, log = () => {}, root, clientExists = null })
   try { db.exec("ALTER TABLE sessions ADD COLUMN lon REAL"); } catch {}
   try { db.exec("ALTER TABLE sessions ADD COLUMN geo_accuracy REAL"); } catch {}
   try { db.exec("ALTER TABLE sessions ADD COLUMN current_page TEXT"); } catch {}
+  try { db.exec("ALTER TABLE sessions ADD COLUMN ping_at INTEGER"); } catch {} // last heartbeat: shows "online", but is NOT activity (the 30-minute idle sign-out uses last_seen)
   try { db.exec("ALTER TABLE activity_log ADD COLUMN lat REAL"); } catch {}
   try { db.exec("ALTER TABLE activity_log ADD COLUMN lon REAL"); } catch {}
   try { db.exec("ALTER TABLE activity_log ADD COLUMN geo_accuracy REAL"); } catch {}
@@ -675,12 +676,13 @@ Check the client before approving; the person will only see that client's data.`
     if (clientKey(typedClient).length < 2) return send(res, 400, { error: "Enter your client name." });
     const client = resolveClient(typedClient);
     let userId = null;
+    const unusedHash = await hashPassword(randomBytes(24).toString("hex")); // before BEGIN: nothing may wait inside the transaction (the database is shared)
     db.exec("BEGIN IMMEDIATE");
     try {
       if (userByEmail(g.email)) { db.exec("ROLLBACK"); gSignups.delete(g.t); return send(res, 400, { error: "An account with this email already exists. Please continue with Google to sign in." }); }
       userId = randomUUID();
       db.prepare("INSERT INTO users (id, email, name, pw_hash, role, status, created_at, company_id, client_requested, auth_provider) VALUES (?, ?, ?, ?, 'member', 'pending', ?, ?, ?, 'google')")
-        .run(userId, g.email, g.name, await hashPassword(randomBytes(24).toString("hex")), Date.now(), client.id, typedClient);
+        .run(userId, g.email, g.name, unusedHash, Date.now(), client.id, typedClient);
       db.exec("COMMIT");
     } catch (e) { try { db.exec("ROLLBACK"); } catch {} throw e; }
     gSignups.delete(g.t);
@@ -891,7 +893,7 @@ Check the client before approving; the person will only see that client's data.`
     if (req.method === "GET" && p === "/api/users") {
       flushActivityQueue(db);
       const now = Date.now(), onlineCutoff = now - 5 * 60e3;
-      const seenRows = db.prepare("SELECT user_id, last_seen, current_page, ua FROM sessions WHERE expires_at > ? ORDER BY last_seen DESC").all(now);
+      const seenRows = db.prepare("SELECT user_id, MAX(last_seen, COALESCE(ping_at, 0)) AS last_seen, current_page, ua FROM sessions WHERE expires_at > ? ORDER BY 2 DESC").all(now);
       const seenMap = new Map();
       for (const r of seenRows) if (!seenMap.has(r.user_id)) seenMap.set(r.user_id, r);
       const actRows = db.prepare("SELECT user_id, action, ts FROM activity_log WHERE id IN (SELECT MAX(id) FROM activity_log GROUP BY user_id)").all();
@@ -1041,12 +1043,9 @@ Check the client before approving; the person will only see that client's data.`
       if (req.method === "POST" && p === "/api/auth/ping") {
         const b = await readJson(req);
         const page = String(b.page || "").replace(/[^\w\s&/.-]/g, "").trim().slice(0, 60);
-        if (u._sid) {
-          const now = Date.now();
-          db.prepare("UPDATE sessions SET last_seen = ?, current_page = ? WHERE id_hash = ?").run(now, page || null, u._sid);
-          const cached = sessionCache.get(u._sid);
-          if (cached) cached.last_seen = now;
-        }
+        // The heartbeat only says "this tab is open on <page>". It must not keep the session alive: an open tab with nobody
+        // using it is still signed out after 30 minutes without activity (clicks and page loads update last_seen).
+        if (u._sid) db.prepare("UPDATE sessions SET ping_at = ?, current_page = ? WHERE id_hash = ?").run(Date.now(), page || null, u._sid);
         return send(res, 200, { ok: true });
       }
 
@@ -1075,7 +1074,7 @@ Check the client before approving; the person will only see that client's data.`
         const whereClause = where.length ? "WHERE " + where.join(" AND ") : "";
         if (exportFmt === "csv") {
           const rows = db.prepare(`SELECT ts, name, email, company_id, action, method, path, status_code, duration_ms, ip, location, network, ua, error FROM activity_log ${whereClause} ORDER BY ts DESC LIMIT 5000`).all(...params);
-          const csvCell = (v) => `"${String(v ?? "").replace(/"/g, '""')}"`;
+          const csvCell = (v) => { let t = String(v ?? ""); if (/^[=+\-@\t\r]/.test(t)) t = "'" + t; return `"${t.replace(/"/g, '""')}"`; }; // no spreadsheet formulas from typed names
           const header = ["Timestamp (IST)", "Name", "Email", "Client", "Action", "Method", "Path", "Status", "Duration (ms)", "IP", "Location", "Network", "Device / UA", "Error"];
           const lines = [header.map(csvCell).join(",")];
           for (const r of rows) {
