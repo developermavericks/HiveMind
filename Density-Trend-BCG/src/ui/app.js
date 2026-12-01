@@ -13,9 +13,9 @@ const S = {
 // Sidebar groups. Each group with several views shows them as tabs; old routes still work through LEGACY.
 const PAGES = {
   overview: { name: "Overview", title: "Executive overview", sub: "What the news is doing, which topics are gaining attention, and what to write now", fn: (el) => pgOverview(el) },
-  leadership: { name: "Leadership", title: "Leadership view", sub: "What is trending and why, what people are writing about it, and what nobody has written yet", fn: (el) => pgLeadership(el) },
+  leadership: { name: "Pitch", title: "Pitch view", sub: "What is trending and why, what people are writing about it, and what nobody has written yet", fn: (el) => pgLeadership(el) },
   opportunities: { name: "Opportunities", title: "Opportunities", sub: "Ranked topic opportunities with score, evidence and suggested action", fn: (el) => pgOpportunities(el) },
-  pitch: { name: "Pitch", title: "Pitch & Op-Ed Matching", sub: "Match BCG Managing Directors & Partners to live editorial opportunities and boardroom angles", fn: (el) => pgPitch(el), tabs: [
+  pitch: { name: "Leadership", title: "Leadership & Op-Ed Matching", sub: "Match BCG Managing Directors & Partners to live editorial opportunities and boardroom angles", fn: (el) => pgPitch(el), tabs: [
     { k: "by-mdp", t: "By BCG Leader", sub: "Browse BCG Managing Directors and see their mapped opportunities and op-ed angles", fn: (el) => pgPitch(el) },
     { k: "by-opp", t: "By Opportunity", sub: "Live editorial opportunities with recommended BCG authors and boardroom angles", fn: (el) => pgPitch(el) },
   ] },

@@ -703,7 +703,7 @@ async function pgLeadership(el) {
     C.data = await api("/api/leadership?mode=" + encodeURIComponent(S.opp.mode)); C.at = Date.now(); C.mode = S.opp.mode; C.origins.clear();
   }
   const L = C.data;
-  if (L.empty) { el.innerHTML = '<div class="empty"><h3>No data yet</h3><p>The Leadership view appears once the first collection has finished.</p></div>'; return; }
+  if (L.empty) { el.innerHTML = '<div class="empty"><h3>No data yet</h3><p>The Pitch view appears once the first collection has finished.</p></div>'; return; }
   const c = L.counts, o = L.online;
   const ageH = (h) => (h < 48 ? Math.round(h) + " h ago" : Math.round(h / 24) + " days ago");
   const link = (t, u) => (u ? '<a href="' + esc(u) + '" target="_blank" rel="noopener noreferrer">' + esc(t) + "</a>" : esc(t));
