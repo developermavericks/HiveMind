@@ -201,7 +201,8 @@ test("pitch: a client other than BCG gets 'not configured' and never sees BCG's 
 
 test("pitch: each Trends story card gets the best-fitting BCG partner by name (same scoring), nobody for non-business news", async () => {
   const { loadBcgMdps, bestMdpsFor } = await import("../src/pitch.mjs");
-  const mdps = loadBcgMdps(new URL("..", import.meta.url).pathname.replace(/^\/([A-Za-z]:)/, "$1"));
+  const { fileURLToPath } = await import("node:url");
+  const mdps = loadBcgMdps(fileURLToPath(new URL("..", import.meta.url)));
   assert.ok(mdps.length > 0);
   const pick = bestMdpsFor(mdps, { sector: "Energy", topic: "solar tariffs", angle: "Falling solar tariffs and the grid", stories: [{ title: "Record low solar auction" }] });
   assert.ok(pick.length >= 1 && pick[0].practice === "Energy" && pick[0].name, "an Energy partner is suggested");
