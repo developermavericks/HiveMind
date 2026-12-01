@@ -724,6 +724,7 @@ export async function serve({ root, bcg, port = 8788, host = process.env.HIVEMIN
     "/api/overview": (u, c) => ({ method: "overview", args: { company: c, date: dayParam(u) } }),
     "/api/leadership": (u, c) => ({ method: "leadership", args: { company: c, date: dayParam(u), mode: u.searchParams.get("mode") } }),
     "/api/opportunities": (u, c) => ({ method: "opportunities", args: { company: c, date: dayParam(u), limit: Math.min(1000, +u.searchParams.get("limit") || 60), group: u.searchParams.get("group") === "topic", mode: u.searchParams.get("mode"), slim: u.searchParams.get("slim") === "1" } }),
+    "/api/pitch/suggest": (u, c) => ({ method: "pitchSuggest", args: { company: c, q: String(u.searchParams.get("q") || "").trim().toLowerCase().replace(/\s+/g, " ").slice(0, 120) } }),
     "/api/pitch": (u, c) => ({ method: "pitch", args: { company: c, date: dayParam(u), limit: Math.min(1000, +u.searchParams.get("limit") || 100) } }),
     "/api/opportunity": (u, c) => { const key = (u.searchParams.get("key") || "").slice(0, 200); return key ? { method: "opportunity", args: { company: c, key, date: dayParam(u), mode: u.searchParams.get("mode"), group: u.searchParams.get("group") === "topic" } } : { error: "Pass key=<opportunity key>" }; },
     "/api/labels": (u) => ({ method: "labels", args: { date: dayParam(u), level: u.searchParams.get("level") === "topic" ? "topic" : "bracket", limit: Math.min(300, +u.searchParams.get("limit") || 80) } }),

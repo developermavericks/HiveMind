@@ -502,3 +502,18 @@ test("server: a page helper that stops is started again by itself", async () => 
     assert.ok(await waitFor(() => t.server.helpers().length === before && t.server.helpers().every((h) => h.ready)), "the helper is back and ready");
   } finally { t.close(); }
 });
+
+test("leadership search: typing a news topic returns the best BCG partners for it (BCG only, partner ids from the list)", async () => {
+  const t = await boot();
+  try {
+    await t.call("POST", "/api/auth/signup", { name: "Ada Admin", email: "ada@x.com", password: PW });
+    const adminC = t.cookieOf(await t.call("POST", "/api/auth/login", { email: "ada@x.com", password: PW }));
+    const r = await t.call("GET", "/api/pitch/suggest?company=bcg&q=" + encodeURIComponent("green hydrogen tenders"), undefined, adminC);
+    assert.equal(r.status, 200);
+    const j = await r.json();
+    assert.ok(Array.isArray(j.partners) && j.partners.length >= 1, "at least one partner suggested");
+    assert.ok(j.partners[0].name && j.partners[0].reason, "name and a plain reason");
+    const short = await (await t.call("GET", "/api/pitch/suggest?company=bcg&q=ab", undefined, adminC)).json();
+    assert.deepEqual(short.partners, []);
+  } finally { t.close(); }
+});

@@ -2098,6 +2098,8 @@ async function pgPitch(el) {
 
     const currentTab = S.tab === "by-opp" ? "by-opp" : "by-mdp"; // the page tabs at the top switch the view
     let searchQ = "";
+    let suggest = { q: "", loading: false, data: null }; // best partners for the typed news (from /api/pitch/suggest)
+    let suggestTimer = null;
     let selectedSector = "all";
     let onlyPitches = stats.mdpsWithPitches > 0;
     const expandedMdpIds = new Set(); // Cards start collapsed by default
@@ -2118,7 +2120,8 @@ async function pgPitch(el) {
           const inSector = (m.primarySector || "").toLowerCase().includes(q);
           const inThemes = (m.themes || []).some((t) => t.toLowerCase().includes(q));
           const inOpps = (m.opportunities || []).some((o) => (o.topic || "").toLowerCase().includes(q) || (o.headline || "").toLowerCase().includes(q));
-          if (!inName && !inDesig && !inSector && !inThemes && !inOpps) return false;
+          const inSuggest = suggest.q.toLowerCase() === q && (suggest.data?.partners || []).some((p) => String(p.id) === String(m.id)); // best partners for the typed news
+          if (!inName && !inDesig && !inSector && !inThemes && !inOpps && !inSuggest) return false;
         }
         return true;
       });
@@ -2162,7 +2165,7 @@ async function pgPitch(el) {
           <div class="pitch-toolbar-clean">
             <div class="pitch-search-clean">
               <span class="pitch-search-ico">🔍</span>
-              <input type="text" id="pitch-search" autocomplete="off" placeholder="Filter by partner, practice, theme or topic…" value="${esc(searchQ)}">
+              <input type="text" id="pitch-search" autocomplete="off" placeholder="Search a partner, practice, or any news (shows the best partners for it)…" value="${esc(searchQ)}">
             </div>
 
             <div class="pitch-filter-actions">
@@ -2177,6 +2180,8 @@ async function pgPitch(el) {
             </div>
           </div>
 
+          ${renderSuggest()}
+
           <!-- List Content (Collapsed by default for clean executive viewing) -->
           ${currentTab === "by-mdp" ? renderByMdpCollapsed(filteredMdps) : renderByOppClean(filteredOpps)}
         </div>
@@ -2184,6 +2189,44 @@ async function pgPitch(el) {
 
       bindEvents();
     };
+
+    // "Best partners for <news>": the same matching as the Trends story cards, using the recent stories that mention it.
+    function renderSuggest() {
+      const q = searchQ.trim();
+      if (q.length < 3) return "";
+      if (suggest.loading || suggest.q !== q) return `<div class="card" style="padding:14px 16px;margin-bottom:12px"><span class="small mute">Finding the best partners for “${esc(q)}”…</span></div>`;
+      const d = suggest.data || {};
+      const ps = d.partners || [];
+      const head = `<div class="small" style="margin-bottom:8px"><b>Best BCG partners for “${esc(q)}”</b> <span class="mute">${d.storiesFound ? `· from ${d.storiesFound} recent stor${d.storiesFound === 1 ? "y" : "ies"} that mention it` : "· no recent story mentions it; matched on the words only"}${d.practice ? ` · practice: ${esc(d.practice)}` : ""}</span></div>`;
+      if (!ps.length) return `<div class="card" style="padding:14px 16px;margin-bottom:12px">${head}<span class="small mute">No partner is a clear fit for this news.</span></div>`;
+      const tied = ps[0].tied?.length > 1 ? new Set(ps[0].tied.map((t) => t.id)) : null;
+      return `<div class="card" style="padding:14px 16px;margin-bottom:12px">${head}
+        <div style="display:grid;gap:6px">${ps.map((p, i) => `<div style="display:flex;align-items:center;gap:8px;flex-wrap:wrap">
+          <span class="tag ${i === 0 || tied?.has(p.id) ? "b" : ""}">${i === 0 || tied?.has(p.id) ? "Best" : "Also fits"}</span>
+          <b>${esc(p.name)}</b><span class="small mute">${esc(p.designation || "")}${p.practice ? ` · ${esc(p.practice)}` : ""} · ${p.exact ? "exact fit" : "practice fit"}</span>
+          <span class="mdp-why" tabindex="0" aria-label="Why this partner" title="${esc(`Why ${p.name}: ${p.reason}`)}">?</span>
+        </div>`).join("")}</div>
+        ${d.examples?.length ? `<div class="tiny mute" style="margin-top:8px">Stories used: ${d.examples.map((t) => esc(t)).join(" · ")}</div>` : ""}
+      </div>`;
+    }
+
+    function loadSuggest() {
+      const q = searchQ.trim();
+      clearTimeout(suggestTimer);
+      if (q.length < 3) { suggest = { q: "", loading: false, data: null }; return; }
+      if (suggest.q === q && suggest.data) return;
+      suggest = { q, loading: true, data: null };
+      suggestTimer = setTimeout(async () => {
+        let data = null;
+        try { data = await api(`/api/pitch/suggest?company=${encodeURIComponent(S.company || "bcg")}&q=${encodeURIComponent(q)}`); } catch { data = { partners: [] }; }
+        if (searchQ.trim() !== q) return; // the person kept typing
+        suggest = { q, loading: false, data };
+        const pos = $("#pitch-search", el)?.selectionStart;
+        render();
+        const again = $("#pitch-search", el);
+        if (again && pos != null) { again.focus(); try { again.setSelectionRange(pos, pos); } catch {} }
+      }, 400);
+    }
 
     function renderByMdpCollapsed(list) {
       if (!list.length) {
@@ -2381,6 +2424,7 @@ async function pgPitch(el) {
       if (searchEl) {
         searchEl.oninput = () => {
           searchQ = searchEl.value;
+          loadSuggest();
           const pos = searchEl.selectionStart;
           render(); // the page is redrawn, so put the cursor back where the user was typing
           const again = $("#pitch-search", el);

@@ -430,6 +430,27 @@ export class Analytics {
     return { ...res, items, asOf: c.asOf, company: { id: company.id, name: company.name, matched: Object.keys(company.matches).length } };
   }
 
+  // Leadership page search: the best BCG partners for any news the person types. The recent stories that mention it give the
+  // context (headlines and summaries), so the match follows what the news is about, not only the typed words. BCG's list only.
+  pitchSuggest({ company: companyId = "bcg", q = "" } = {}) {
+    if (companyId !== "bcg") return { notConfigured: true, partners: [] };
+    const query = String(q).trim().replace(/\s+/g, " ").slice(0, 120);
+    if (query.length < 3) return { q: query, partners: [] };
+    const words = query.toLowerCase().split(" ").filter((w) => w.length >= 3);
+    const c = this.context();
+    const hits = [];
+    if (c && words.length) {
+      for (let i = c.items.length - 1; i >= 0 && hits.length < 40; i--) { // newest first
+        const it = c.items[i], t = `${it.title || ""} ${it.summary || ""}`.toLowerCase();
+        if (words.every((w) => t.includes(w))) hits.push(it);
+      }
+    }
+    const stories = hits.slice(0, 30).map((i) => ({ title: i.title, summary: i.summary }));
+    const practice = detectPracticeArea(null, `${query} ${stories.slice(0, 15).map((s) => s.title).join(" ")}`);
+    const partners = bestMdpsFor(loadBcgMdps(), { sector: practice === DEFAULT_PRACTICE ? "" : practice, topic: query, angle: query, stories }, { min: 35, limit: 5 });
+    return { q: query, practice: practice === DEFAULT_PRACTICE ? null : practice, storiesFound: hits.length, examples: stories.slice(0, 3).map((s) => s.title), partners };
+  }
+
   // BCG Managing Directors & Partners (MDPs) matched to live topic opportunities for op-ed editorial pitching.
   pitch({ company: companyId = "bcg", date = null, limit = 100 } = {}) {
     // The partner list is BCG's only. Any other client sees a "not configured yet" note instead of BCG's partners, until their own list is added.
