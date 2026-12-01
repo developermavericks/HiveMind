@@ -13,7 +13,7 @@ import { runBacktest } from "./backtest.mjs";
 import { norm } from "./brackets.mjs";
 import { TopicRegistry } from "./topics.mjs";
 import { getCachedIndiaTrends, matchOpportunityTrend } from "./xtrends.mjs";
-import { loadBcgMdps, matchMdpsToOpportunities } from "./pitch.mjs";
+import { loadBcgMdps, matchMdpsToOpportunities, bestMdpsFor } from "./pitch.mjs";
 
 // Matches judged before this moment (18 Nov 2026, 12:56 PM IST) used the older, looser matching rule; see topicMatchCandidates and cfg.topicMatch.rematchBefore.
 const REMATCH_BEFORE = "2026-11-18T12:56:00+05:30";
@@ -650,6 +650,14 @@ export class Analytics {
     const clusterItems = recentList.length ? recentList : allList.slice(0, 50);
     const savedAngles = this.store.eventAnglesFor ? this.store.eventAnglesFor(clusterItems.map((i) => i.id)) : new Map();
     const eventClusters = buildTopicEventClusters(clusterItems, name, this.topicSectorMatch(m, companyId), savedAngles);
+    // Suggested BCG partner (MDP) for each story card, by name (same matching as the Pitch page). BCG's list only.
+    if (companyId === "bcg") {
+      const mdps = loadBcgMdps();
+      if (mdps.length) for (const cl of eventClusters) for (const ang of cl.mdpAngles || []) {
+        const picks = bestMdpsFor(mdps, { sector: ang.practice, topic: name, angle: `${ang.title || ""} ${ang.thesis || ""} ${(ang.boardroomQuestions || []).join(" ")}`, why: ang.pitch || "", stories: cl.stories });
+        ang.mdp = picks[0] || null; ang.mdpAlt = picks[1] || null;
+      }
+    }
 
     // 4. Specific-based news filtering (by location or specific event cluster)
     let displayList = recentList.length ? recentList : allList;

@@ -309,3 +309,23 @@ export function matchMdpsToOpportunities(mdps, opportunities) {
     }
   };
 }
+
+// The best-fitting BCG partner(s) for one news event (Trends -> story cards). Same scoring as the Pitch page; only names, titles and
+// practice areas are returned (no contact details). Below `min` fit nobody is suggested.
+// "exact": the partner's own themes or keywords appear in the story (not only the practice area). When the best partners are tied on
+// practice alone, `tied` lists all of them so the card can say "A or B" instead of picking one at random.
+export function bestMdpsFor(mdps, { sector = "", topic = "", angle = "", why = "", stories = [] } = {}, { min = 40, limit = 2 } = {}) {
+  // All of the event's words count: every story's headline and summary (scoreMdpFit itself reads only the first five headlines).
+  const storyText = (stories || []).slice(0, 30).map((s) => `${s.title || ""} ${s.summary || ""}`).join(" ");
+  const opp = { sector, label: { name: topic }, angle: `${angle} ${storyText}`, why, stories };
+  const scored = (mdps || [])
+    .map((m) => { const fit = scoreMdpFit(m, opp); return { m, fit, exact: /Theme match|Keywords matched/.test(fit.why) }; })
+    .filter((x) => x.fit.fitScore >= min)
+    .sort((a, b) => b.fit.fitScore - a.fit.fitScore || Number(b.exact) - Number(a.exact) || String(a.m.name).localeCompare(String(b.m.name)));
+  const out = (x) => ({ id: x.m.id, name: x.m.name, designation: x.m.designation || "", practice: x.m.primarySector || x.m.practiceArea || "", fit: x.fit.fitScore, tier: x.fit.fitTier, why: x.fit.why, exact: x.exact });
+  const top = scored[0];
+  const tied = top && !top.exact ? scored.filter((x) => x.fit.fitScore === top.fit.fitScore && !x.exact).map(out) : [];
+  const picks = scored.slice(0, limit).map(out);
+  if (picks[0] && tied.length > 1) picks[0].tied = tied;
+  return picks;
+}

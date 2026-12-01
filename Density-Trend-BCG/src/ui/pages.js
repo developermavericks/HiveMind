@@ -410,7 +410,7 @@ async function pgMomentum(el) {
                       <div class="mdp-card-topbar">
                         <div class="mdp-card-badges">
                           <span class="mdp-practice-tag">🏢 ${esc(ang.practice || "BCG Practice Area")}</span>
-                          <span class="mdp-role-pill">👤 ${esc(ang.role)}</span>
+                          <span class="mdp-role-pill" title="${esc(ang.mdp ? `Suggested: ${ang.mdp.name}${ang.mdp.designation ? `, ${ang.mdp.designation}` : ""}. ${ang.mdp.why}${ang.mdpAlt ? ` · Also fits: ${ang.mdpAlt.name}` : ""}` : ang.role)}">👤 ${ang.mdp ? (ang.mdp.tied?.length > 1 ? `<b>${ang.mdp.tied.map((t) => esc(t.name)).join(" or ")}</b> <span class="tiny mute">· practice fit</span>` : `<b>${esc(ang.mdp.name)}</b>${ang.mdp.designation ? ` · ${esc(ang.mdp.designation)}` : ""} <span class="tiny mute">· ${ang.mdp.exact ? "exact fit" : "practice fit"}</span>`) : esc(ang.role)}</span>
                           <span class="mdp-format-pill">${esc(ang.editorialFormat || "Op-Ed / Executive Leadership Column")}</span>
                         </div>
                         <div class="mdp-card-meta">
@@ -494,7 +494,7 @@ async function pgMomentum(el) {
           `BCG MDP STRATEGIC ADVISORY & THOUGHT LEADERSHIP BRIEF`,
           `=====================================================`,
           `PRACTICE AREA: ${targetAng.practice || "BCG Advisory"}`,
-          `TARGET MDP:    ${targetAng.role}`,
+          `TARGET MDP:    ${targetAng.mdp ? (targetAng.mdp.tied?.length > 1 ? `${targetAng.mdp.tied.map((t) => t.name).join(" or ")} (practice fit)` : `${targetAng.mdp.name}${targetAng.mdp.designation ? ` (${targetAng.mdp.designation})` : ""} (${targetAng.mdp.exact ? "exact fit" : "practice fit"})${targetAng.mdpAlt ? ` · also fits: ${targetAng.mdpAlt.name}` : ""}`) : targetAng.role}`,
           `FORMAT:        ${targetAng.editorialFormat || "Op-Ed / Executive Leadership Column"}`,
           `GEOGRAPHY:     ${cl.location} (${cl.storyCount} stories tracked across ${cl.outletsCount} outlets)`,
           ``,
