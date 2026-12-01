@@ -54,7 +54,7 @@ const PRACTICE_RULES = [
   ["Healthcare", wordRx(["health*", "hospital*", "pharma*", "drug*", "medicine*", "vaccin*", "doctor*", "clinical", "disease*", "medtech"])],
   ["Industrial Goods", wordRx(["auto", "automobile*", "automotive", "car", "cars", "motor*", "steel", "mining", "metal*", "chemical*", "factory", "factories", "industrial", "manufactur*"])],
   ["Financial Institutions", wordRx(["bank*", "lending", "lender*", "credit", "nbfc*", "payment*", "fintech*", "rbi", "upi", "loan*", "insurer*", "insurance", "fraud*", "scam*"])],
-  ["Energy", wordRx(["energy", "oil", "petrol", "diesel", "gas", "power", "grid", "solar", "renewable*", "fuel*"])],
+  ["Energy", wordRx(["energy", "oil", "petrol", "diesel", "gas", "power", "grid", "solar", "renewable*", "fuel*", "hydrogen", "electrolys*", "battery", "batteries", "wind", "nuclear", "coal", "lng", "biofuel*", "bioenergy"])],
   ["Technology, Media, Telecommunications", wordRx(["cyber*", "cloud", "software", "telecom*", "semiconductor*", "chip", "chips", "ai", "artificial intelligence", "data", "digital", "tech", "technology", "outage*", "hack*", "malware", "ransomware"])],
   ["Climate & Sustainability", wordRx(["climate", "carbon", "emission*", "flood*", "cyclone*", "weather", "pollution", "esg", "heatwave*", "monsoon"])],
   ["Public Sector", wordRx(["policy", "policies", "ministry", "court*", "regulat*", "governance", "defence", "defense", "election*", "panchayat*", "government", "parliament"])],
@@ -446,7 +446,8 @@ export class Analytics {
       }
     }
     const stories = hits.slice(0, 30).map((i) => ({ title: i.title, summary: i.summary }));
-    const practice = detectPracticeArea(null, `${query} ${stories.slice(0, 15).map((s) => s.title).join(" ")}`);
+    const fromQuery = detectPracticeArea(null, query);
+    const practice = fromQuery !== DEFAULT_PRACTICE ? fromQuery : detectPracticeArea(null, stories.slice(0, 15).map((s) => s.title).join(" "));
     const partners = bestMdpsFor(loadBcgMdps(), { sector: practice === DEFAULT_PRACTICE ? "" : practice, topic: query, angle: query, stories }, { min: 35, limit: 5 });
     return { q: query, practice: practice === DEFAULT_PRACTICE ? null : practice, storiesFound: hits.length, examples: stories.slice(0, 3).map((s) => s.title), partners };
   }

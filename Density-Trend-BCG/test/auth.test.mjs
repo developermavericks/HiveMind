@@ -517,3 +517,14 @@ test("leadership search: typing a news topic returns the best BCG partners for i
     assert.deepEqual(short.partners, []);
   } finally { t.close(); }
 });
+
+test("leadership search: the practice follows what was typed (green hydrogen -> Energy), not a word in one of the stories", async () => {
+  const t = await boot();
+  try {
+    await t.call("POST", "/api/auth/signup", { name: "Ada Admin", email: "ada@x.com", password: PW });
+    const adminC = t.cookieOf(await t.call("POST", "/api/auth/login", { email: "ada@x.com", password: PW }));
+    const j = await (await t.call("GET", "/api/pitch/suggest?company=bcg&q=" + encodeURIComponent("green hydrogen"), undefined, adminC)).json();
+    assert.equal(j.practice, "Energy");
+    assert.equal(j.partners[0].practice, "Energy");
+  } finally { t.close(); }
+});

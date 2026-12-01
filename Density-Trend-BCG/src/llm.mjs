@@ -414,6 +414,9 @@ Write ONE angle per event that a Managing Director could publish in a business n
 - pitch: 1 sentence an editor would read: why this piece, why now.
 - audience: who should read it (max 12 words).
 - author: the id of the ONE BCG partner from the PARTNERS list who is the best author for this piece, judged on what the event is really about (its business meaning, not only shared words) against each partner's practice and specialties. Use only an id from the list. Leave it empty if nobody fits.
+Choose a partner ONLY when the event is a business, economic, policy or industry matter that a BCG partner could credibly write about for CEOs and boards.
+Leave the author EMPTY for: crime; family, inheritance or property disputes between private persons; court cases about individuals; accidents; local civic news; sports; entertainment; celebrity news.
+Never pick a partner because of one loosely related word (a family "property" dispute is not private equity; a "fuel price" story is not infrastructure). The event's core business subject must match the partner's practice or specialties.
 - author_why: 1 sentence: why this partner fits this specific event (refer to their practice or specialty).
 Use only facts in the stories. Do not invent numbers, names or quotes. Plain, professional English.
 Return every event exactly once. Call the record_angles tool exactly once.`;
@@ -435,6 +438,9 @@ export const partnerPickSystem = `You choose authors for op-ed pieces at a strat
 You get the PARTNERS list (id | name | practice | specialties) and numbered news events, each with its op-ed headline, its argument and the news headline.
 For each event choose the ONE partner who is the best author, judged on what the event is really about (its business meaning, not only shared words) against each partner's practice and specialties.
 - author: the partner's id from the list (only ids from the list). Leave it empty if nobody fits.
+Choose a partner ONLY when the event is a business, economic, policy or industry matter that a BCG partner could credibly write about for CEOs and boards.
+Leave the author EMPTY for: crime; family, inheritance or property disputes between private persons; court cases about individuals; accidents; local civic news; sports; entertainment; celebrity news.
+Never pick a partner because of one loosely related word (a family "property" dispute is not private equity; a "fuel price" story is not infrastructure). The event's core business subject must match the partner's practice or specialties.
 - author_why: 1 sentence: why this partner fits this specific event (refer to their practice or specialty).
 Return every event exactly once. Call the record_partners tool exactly once.`;
 export const partnerPickTool = {
