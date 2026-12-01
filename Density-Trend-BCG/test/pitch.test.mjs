@@ -220,3 +220,23 @@ test("event angles: the AI's partner pick is kept only when it is an id from BCG
   assert.equal(out[0].author, "p1"); assert.match(out[0].authorWhy, /hydrogen/);
   assert.equal(out[1].author, null); assert.equal(out[1].authorWhy, "");
 });
+
+test("partner catch-up: earlier angles without a pick are found, only list ids are kept, and the pick is saved without rewriting the angle", async () => {
+  const { normalizePartnerPicks, partnerPickUser } = await import("../src/llm.mjs");
+  const { Store } = await import("../src/db.mjs");
+  const partners = [{ id: "p1", name: "A Partner", primarySector: "Energy", themes: ["Green Hydrogen"] }];
+  const s = new Store(":memory:");
+  s.putEventAngle({ storyKey: "k1", topic: "t:hydrogen", title: "Hydrogen hubs", thesis: "Why it matters.", questions: ["a", "b", "c"] });
+  s.putEventAngle({ storyKey: "k2", topic: "t:x", title: "Old with pick", thesis: "x", questions: ["a", "b", "c"], mdpId: "p1", mdpWhy: "y" });
+  const rows = s.eventAnglesWithoutMdp(Date.now() - 864e5);
+  assert.deepEqual(rows.map((r) => r.story_key), ["k1"]);
+  const batch = rows.map((r) => ({ key: r.story_key, topic: r.topic, title: r.title, thesis: r.thesis, news: r.news || "" }));
+  assert.match(partnerPickUser(batch, partners), /PARTNERS[\s\S]*1\. Topic: t:hydrogen \| Op-ed headline: Hydrogen hubs/);
+  const picks = normalizePartnerPicks({ items: [{ n: 1, author: "p1", author_why: "Hydrogen specialist." }, { n: 2, author: "ghost" }] }, batch, partners);
+  assert.deepEqual(picks, [{ n: 1, author: "p1", authorWhy: "Hydrogen specialist." }]);
+  s.setEventAngleMdp("k1", "p1", "Hydrogen specialist.");
+  const a = s.eventAnglesFor(["k1"]).get("k1");
+  assert.equal(a.mdpId, "p1"); assert.equal(a.title, "Hydrogen hubs", "angle unchanged");
+  assert.equal(s.eventAnglesWithoutMdp(Date.now() - 864e5).length, 0);
+  s.close();
+});

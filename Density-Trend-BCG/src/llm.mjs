@@ -430,6 +430,30 @@ export const eventAngleTool = {
 export const partnerList = (partners = []) => partners.length ? "PARTNERS (id | name | practice | specialties):\n" + partners.map((p) => `- ${p.id} | ${p.name} | ${p.primarySector || p.practiceArea || ""} | ${(p.themes || []).slice(0, 6).join("; ")}`).join("\n") + "\n\nEVENTS:\n" : "";
 export const eventAngleUser = (batch, partners = []) => partnerList(partners) + batch.map((e, i) => `${i + 1}. Topic: ${e.topic} | Practice: ${e.practice} | Event type: ${e.kind} | Where: ${e.location}\n` +
   e.stories.slice(0, 6).map((st) => `   - ${st.title}${st.summary && st.summary !== st.title ? ` (${String(st.summary).slice(0, 220)})` : ""}`).join("\n")).join("\n\n");
+// ---------- Best BCG partner for an angle that was written earlier (one-time catch-up; the angle itself is not rewritten) ----------
+export const partnerPickSystem = `You choose authors for op-ed pieces at a strategy consulting firm (BCG) in India.
+You get the PARTNERS list (id | name | practice | specialties) and numbered news events, each with its op-ed headline, its argument and the news headline.
+For each event choose the ONE partner who is the best author, judged on what the event is really about (its business meaning, not only shared words) against each partner's practice and specialties.
+- author: the partner's id from the list (only ids from the list). Leave it empty if nobody fits.
+- author_why: 1 sentence: why this partner fits this specific event (refer to their practice or specialty).
+Return every event exactly once. Call the record_partners tool exactly once.`;
+export const partnerPickTool = {
+  name: "record_partners",
+  description: "Record the best partner for each numbered event.",
+  input_schema: { type: "object", required: ["items"], properties: { items: { type: "array", items: { type: "object", required: ["n"], properties: { n: { type: "integer" }, author: { type: "string" }, author_why: { type: "string" } } } } } },
+};
+export const partnerPickUser = (batch, partners = []) => partnerList(partners) + batch.map((e, i) => `${i + 1}. Topic: ${e.topic} | Op-ed headline: ${e.title}\n   Argument: ${String(e.thesis || "").slice(0, 400)}\n   News: ${e.news || ""}`).join("\n\n");
+export function normalizePartnerPicks(raw, batch, partners = []) {
+  const ids = new Set(partners.map((p) => String(p.id))), out = [];
+  for (const x of Array.isArray(raw?.items) ? raw.items : []) {
+    const n = +x?.n;
+    if (!Number.isInteger(n) || n < 1 || n > batch.length) continue;
+    const author = ids.has(String(x.author ?? "").trim()) ? String(x.author).trim() : null;
+    out.push({ n, author, authorWhy: author ? str(x.author_why, 300) : "" });
+  }
+  return out;
+}
+
 // Keeps only complete answers: a title, a thesis and at least 3 questions; trims every field.
 export function normalizeEventAngles(raw, batch, partners = []) {
   const out = [], ids = new Set(partners.map((p) => String(p.id)));
@@ -905,6 +929,12 @@ export class Reader {
   }
 
   // events: [{ topic, practice, kind, location, stories: [{ title, summary }] }]. Returns [{ n, title, thesis, questions, pitch, audience }].
+  // angles: [{ topic, title, thesis, news }]. Returns [{ n, author, authorWhy }] (author = a partner id from the list, or null).
+  async pickPartners(angles, partners = []) {
+    const raw = await this.#call(partnerPickSystem, partnerPickTool, partnerPickUser(angles, partners), 200 + angles.length * 120, { prefer: this.routeFor("eventAngle") });
+    return normalizePartnerPicks(raw, angles, partners);
+  }
+
   async writeEventAngles(events, partners = []) {
     const raw = await this.#call(eventAngleSystem, eventAngleTool, eventAngleUser(events, partners), 300 + events.length * 520, { prefer: this.routeFor("eventAngle") });
     return normalizeEventAngles(raw, events, partners);

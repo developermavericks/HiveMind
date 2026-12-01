@@ -368,7 +368,7 @@ async function pgSentiment(el) {
 }
 
 // ---------------------------------------------------------------- Logs
-const LOG_KIND = { run: "Collection", enrich: "Topic labelling", sentiment: "Sentiment", "topic-merge": "Topic merge", fulltext: "Full-text retry", ocr: "Print editions", online: "Online opinion pieces", "second-opinion": "Second opinion", "entities-merge": "Entity merge", "topic-match": "Pairing check", "hot-topics": "Hot-topic signals", journalists: "Journalist sync" };
+const LOG_KIND = { run: "Collection", "mdp-backfill": "Partner picks (catch-up)", enrich: "Topic labelling", sentiment: "Sentiment", "topic-merge": "Topic merge", fulltext: "Full-text retry", ocr: "Print editions", online: "Online opinion pieces", "second-opinion": "Second opinion", "entities-merge": "Entity merge", "topic-match": "Pairing check", "hot-topics": "Hot-topic signals", journalists: "Journalist sync" };
 const dur = (ms) => (ms == null ? "–" : ms < 1000 ? "<1 s" : ms < 90e3 ? `${Math.round(ms / 1000)} s` : ms < 90 * 60e3 ? `${Math.round(ms / 60e3)} min` : `${(ms / 3600e3).toFixed(1)} h`);
 async function pgLogs(el) {
   const f = (S.logf ??= { kind: "", trigger: "", status: "" });

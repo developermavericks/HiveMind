@@ -188,6 +188,12 @@ export class Store {
       pitch = excluded.pitch, audience = excluded.audience, model = excluded.model, created_at = excluded.created_at, mdp_id = excluded.mdp_id, mdp_why = excluded.mdp_why`)
       .run(storyKey, topic, kind, title, thesis, JSON.stringify(questions), pitch, audience, model, at, mdpId, mdpWhy);
   }
+  // Angles written since `since` that have no partner pick yet (newest first), with their news headline.
+  eventAnglesWithoutMdp(since, limit = 400) {
+    return this.db.prepare(`SELECT a.story_key, a.topic, a.title, a.thesis, s.title AS news, s.snippet AS snippet FROM event_angles a LEFT JOIN stories s ON s.key = a.story_key
+      WHERE a.created_at >= ? AND (a.mdp_id IS NULL OR a.mdp_id = '') ORDER BY a.created_at DESC LIMIT ?`).all(since, limit);
+  }
+  setEventAngleMdp(storyKey, mdpId, mdpWhy = null) { return Number(this.db.prepare("UPDATE event_angles SET mdp_id = ?, mdp_why = ? WHERE story_key = ?").run(mdpId, mdpWhy, storyKey).changes); }
   // Saved angles for any of these story keys: Map story_key -> angle.
   eventAnglesFor(keys) {
     const out = new Map(), list = [...new Set(keys)].filter(Boolean);

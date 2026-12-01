@@ -337,6 +337,32 @@ export async function serve({ root, bcg, port = 8788, host = process.env.HIVEMIN
     finally { anglesRunning = false; }
   }
 
+  // One-time catch-up: the AI picks the best BCG partner for angles written before partner picks existed (last `days` days).
+  // The angles themselves are not rewritten. Started by an admin (POST /api/job {kind: "mdp-backfill", days}).
+  let backfillRunning = false;
+  async function mdpBackfillNow(trigger = "manual", { days = 7 } = {}) {
+    if (backfillRunning || closed || !llm.ok) return { skipped: "busy or model unavailable" };
+    const partners = loadBcgMdps(root);
+    if (!partners.length) return { skipped: "no partner list" };
+    const rows = store.eventAnglesWithoutMdp(Date.now() - Math.min(30, Math.max(1, days)) * 864e5);
+    if (!rows.length) return { skipped: "nothing to catch up" };
+    backfillRunning = true;
+    const id = store.startJob({ kind: "mdp-backfill", trigger, summary: "" });
+    let picked = 0, none = 0, bad = 0, lastError = "";
+    try {
+      for (let i = 0; i < rows.length && !closed; i += 8) {
+        const batch = rows.slice(i, i + 8).map((r) => ({ key: r.story_key, topic: r.topic, title: r.title, thesis: r.thesis, news: `${r.news || ""}${r.snippet ? ` (${String(r.snippet).slice(0, 200)})` : ""}` }));
+        let res; try { res = await reader.pickPartners(batch, partners); } catch (e) { bad++; lastError = e.message; continue; }
+        for (const r of res) { const ev = batch[r.n - 1]; if (r.author) { store.setEventAngleMdp(ev.key, r.author, r.authorWhy || null); picked++; } else none++; }
+      }
+      if (bad && !picked) throw new Error(lastError);
+      store.finishJob(id, { status: "ok", summary: `Partner picked for ${picked} of ${rows.length} earlier angle${rows.length === 1 ? "" : "s"}${none ? ` (${none} with no fitting partner)` : ""}${bad ? ` · ${bad} batch${bad === 1 ? "" : "es"} skipped after errors` : ""}`, stats: { picked, none, total: rows.length, bad } });
+      if (picked) analytics.cache.clear();
+      return { picked, total: rows.length };
+    } catch (e) { try { store.finishJob(id, { status: "failed", summary: e.message, error: e.message }); } catch { /* closing */ } return { error: e.message }; }
+    finally { backfillRunning = false; }
+  }
+
   // A stronger model double-checks the readings behind the top opportunities.
   let reviewRunning = false;
   async function secondOpinionNow(trigger = "manual") {
@@ -1241,6 +1267,7 @@ export async function serve({ root, bcg, port = 8788, host = process.env.HIVEMIN
         if (k === "topic-match") { topicMatchNow("manual", { force: true }); return json(res, 200, { ok: true }); }
         if (k === "second-opinion") { secondOpinionNow("manual"); return json(res, 200, { ok: true }); }
         if (k === "event-angles") { eventAnglesNow("manual"); return json(res, 200, { ok: true }); }
+        if (k === "mdp-backfill") { mdpBackfillNow("manual", { days: +body.days || 7 }); return json(res, 200, { ok: true }); }
         if (k === "dedupe") return json(res, 200, { ok: true, ...dedupeNow("manual") });
         const starter = { "entities-merge": () => startEntityMerge("manual"), sentiment: () => startSentiment(0, "manual"), "topic-merge": () => startMerge("manual"), fulltext: () => startFulltext("manual"), ocr: () => startOcr("manual"), online: () => startOnline("manual"), enrich: () => startEnrich(+body.limit || 0, "manual"), sync: () => startSync(Boolean(body.full), "manual", () => matchNow()) }[k];
         if (!starter) return json(res, 400, { error: "Unknown job. Use sentiment, topic-merge, fulltext, ocr, enrich, sync or hot-topics." });
