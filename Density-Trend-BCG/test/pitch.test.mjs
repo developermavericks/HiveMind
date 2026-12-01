@@ -216,9 +216,12 @@ test("event angles: the AI's partner pick is kept only when it is an id from BCG
   const batch = [{ topic: "hydrogen", practice: "Energy", kind: "policy", location: "India", stories: [{ title: "Green hydrogen hub" }] }, { topic: "x", practice: "Energy", kind: "policy", location: "India", stories: [{ title: "y" }] }];
   assert.match(eventAngleUser(batch, partners), /PARTNERS \(id \| name \| practice \| specialties\):\n- p1 \| A Partner \| Energy \| Green Hydrogen/);
   const q = ["a?", "b?", "c?"];
-  const out = normalizeEventAngles({ items: [{ n: 1, title: "T", thesis: "S", questions: q, author: "p1", author_why: "Energy partner focused on hydrogen." }, { n: 2, title: "T2", thesis: "S2", questions: q, author: "Somebody Invented", author_why: "x" }] }, batch, partners);
+  const out = normalizeEventAngles({ items: [{ n: 1, title: "T", thesis: "S", questions: q, author: "p1", author_why: "Energy partner focused on hydrogen.", author_confidence: "high" }, { n: 2, title: "T2", thesis: "S2", questions: q, author: "Somebody Invented", author_why: "x", author_confidence: "high" }] }, batch, partners);
   assert.equal(out[0].author, "p1"); assert.match(out[0].authorWhy, /hydrogen/);
   assert.equal(out[1].author, null); assert.equal(out[1].authorWhy, "");
+  // not sure = not shown
+  const unsure = normalizeEventAngles({ items: [{ n: 1, title: "T", thesis: "S", questions: q, author: "p1", author_why: "maybe", author_confidence: "medium" }] }, batch, partners);
+  assert.equal(unsure[0].author, null);
 });
 
 test("partner catch-up: earlier angles without a pick are found, only list ids are kept, and the pick is saved without rewriting the angle", async () => {
@@ -232,11 +235,22 @@ test("partner catch-up: earlier angles without a pick are found, only list ids a
   assert.deepEqual(rows.map((r) => r.story_key), ["k1"]);
   const batch = rows.map((r) => ({ key: r.story_key, topic: r.topic, title: r.title, thesis: r.thesis, news: r.news || "" }));
   assert.match(partnerPickUser(batch, partners), /PARTNERS[\s\S]*1\. Topic: t:hydrogen \| Op-ed headline: Hydrogen hubs/);
-  const picks = normalizePartnerPicks({ items: [{ n: 1, author: "p1", author_why: "Hydrogen specialist." }, { n: 2, author: "ghost" }] }, batch, partners);
+  const picks = normalizePartnerPicks({ items: [{ n: 1, author: "p1", author_why: "Hydrogen specialist.", author_confidence: "high" }, { n: 2, author: "ghost", author_confidence: "high" }] }, batch, partners);
   assert.deepEqual(picks, [{ n: 1, author: "p1", authorWhy: "Hydrogen specialist." }]);
   s.setEventAngleMdp("k1", "p1", "Hydrogen specialist.");
   const a = s.eventAnglesFor(["k1"]).get("k1");
   assert.equal(a.mdpId, "p1"); assert.equal(a.title, "Hydrogen hubs", "angle unchanged");
   assert.equal(s.eventAnglesWithoutMdp(Date.now() - 864e5).length, 0);
   s.close();
+});
+
+test("partner names are shown only when proper: the partner's own profile must back the AI's pick", async () => {
+  const { loadBcgMdps, profileBacks } = await import("../src/pitch.mjs");
+  const { fileURLToPath } = await import("node:url");
+  const mdps = loadBcgMdps(fileURLToPath(new URL("..", import.meta.url)));
+  const umang = mdps.find((m) => m.primarySector === "Energy" && (m.themes || []).some((t) => /hydrogen/i.test(t)));
+  const neetu = mdps.find((m) => m.primarySector === "Travel, Cities and Infrastructure");
+  assert.ok(umang && neetu);
+  assert.equal(profileBacks(umang, { sector: "Energy", topic: "green hydrogen", angle: "Green hydrogen hubs", stories: [{ title: "Green hydrogen tenders announced" }] }), true);
+  assert.equal(profileBacks(neetu, { sector: "Corporate Strategy & Leadership", topic: "temple festival", angle: "Karthigai Deepam lit at hilltop temple after court order", stories: [{ title: "Karthigai Deepam lit at Tirupparankundram hilltop" }] }), false, "a weak pick is not backed");
 });

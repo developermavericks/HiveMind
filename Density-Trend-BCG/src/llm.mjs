@@ -419,6 +419,7 @@ Leave the author EMPTY for: crime; violence; terrorism and police arrests; hosta
 A conflict or security event gets a partner ONLY when the story itself is about its business or economic impact (for example an attack on an oil refinery that affects energy supply); "it is a risk" is not a reason on its own.
 Never pick a partner because of one loosely related word (a family "property" dispute is not private equity; a "fuel price" story is not infrastructure). The event's core business subject must match the partner's practice or specialties.
 - author_why: 1 sentence: why this partner fits this specific event (refer to their practice or specialty).
+- author_confidence: "high" only when the event's core business subject is plainly inside this partner's practice or specialties; otherwise "medium" or "low". When in doubt, leave the author empty.
 Use only facts in the stories. Do not invent numbers, names or quotes. Plain, professional English.
 Return every event exactly once. Call the record_angles tool exactly once.`;
 export const eventAngleTool = {
@@ -427,7 +428,7 @@ export const eventAngleTool = {
   input_schema: {
     type: "object", required: ["items"],
     properties: { items: { type: "array", items: { type: "object", required: ["n", "title", "thesis", "questions", "pitch"],
-      properties: { n: { type: "integer" }, title: { type: "string" }, thesis: { type: "string" }, questions: { type: "array", items: { type: "string" } }, pitch: { type: "string" }, audience: { type: "string" }, author: { type: "string" }, author_why: { type: "string" } } } } },
+      properties: { n: { type: "integer" }, title: { type: "string" }, thesis: { type: "string" }, questions: { type: "array", items: { type: "string" } }, pitch: { type: "string" }, audience: { type: "string" }, author: { type: "string" }, author_why: { type: "string" }, author_confidence: { type: "string", enum: ["high", "medium", "low"] } } } } },
   },
 };
 // The partner list is sent once per batch: id | name | practice | specialties (names and practice only, no contact details).
@@ -444,11 +445,12 @@ Leave the author EMPTY for: crime; violence; terrorism and police arrests; hosta
 A conflict or security event gets a partner ONLY when the story itself is about its business or economic impact (for example an attack on an oil refinery that affects energy supply); "it is a risk" is not a reason on its own.
 Never pick a partner because of one loosely related word (a family "property" dispute is not private equity; a "fuel price" story is not infrastructure). The event's core business subject must match the partner's practice or specialties.
 - author_why: 1 sentence: why this partner fits this specific event (refer to their practice or specialty).
+- author_confidence: "high" only when the event's core business subject is plainly inside this partner's practice or specialties; otherwise "medium" or "low". When in doubt, leave the author empty.
 Return every event exactly once. Call the record_partners tool exactly once.`;
 export const partnerPickTool = {
   name: "record_partners",
   description: "Record the best partner for each numbered event.",
-  input_schema: { type: "object", required: ["items"], properties: { items: { type: "array", items: { type: "object", required: ["n"], properties: { n: { type: "integer" }, author: { type: "string" }, author_why: { type: "string" } } } } } },
+  input_schema: { type: "object", required: ["items"], properties: { items: { type: "array", items: { type: "object", required: ["n"], properties: { n: { type: "integer" }, author: { type: "string" }, author_why: { type: "string" }, author_confidence: { type: "string", enum: ["high", "medium", "low"] } } } } } },
 };
 export const partnerPickUser = (batch, partners = []) => partnerList(partners) + batch.map((e, i) => `${i + 1}. Topic: ${e.topic} | Op-ed headline: ${e.title}\n   Argument: ${String(e.thesis || "").slice(0, 400)}\n   News: ${e.news || ""}`).join("\n\n");
 export function normalizePartnerPicks(raw, batch, partners = []) {
@@ -456,7 +458,7 @@ export function normalizePartnerPicks(raw, batch, partners = []) {
   for (const x of Array.isArray(raw?.items) ? raw.items : []) {
     const n = +x?.n;
     if (!Number.isInteger(n) || n < 1 || n > batch.length) continue;
-    const author = ids.has(String(x.author ?? "").trim()) ? String(x.author).trim() : null;
+    const author = ids.has(String(x.author ?? "").trim()) && String(x.author_confidence ?? "").toLowerCase() === "high" ? String(x.author).trim() : null;
     out.push({ n, author, authorWhy: author ? str(x.author_why, 300) : "" });
   }
   return out;
@@ -471,7 +473,8 @@ export function normalizeEventAngles(raw, batch, partners = []) {
     const questions = (Array.isArray(x.questions) ? x.questions : []).map((q) => str(q, 300)).filter(Boolean).slice(0, 5);
     const title = str(x.title, 160), thesis = str(x.thesis, 700);
     if (!title || !thesis || questions.length < 3) continue;
-    const author = ids.has(String(x.author ?? "").trim()) ? String(x.author).trim() : null; // a name not on the list is ignored, never shown
+    // Kept only when it is a partner on the list AND the AI is sure ("high"); anything else is not shown.
+    const author = ids.has(String(x.author ?? "").trim()) && String(x.author_confidence ?? "").toLowerCase() === "high" ? String(x.author).trim() : null;
     out.push({ n, title, thesis, questions, pitch: str(x.pitch, 400), audience: str(x.audience, 160), author, authorWhy: author ? str(x.author_why, 300) : "" });
   }
   return out;

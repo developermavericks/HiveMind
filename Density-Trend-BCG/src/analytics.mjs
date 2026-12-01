@@ -13,7 +13,7 @@ import { runBacktest } from "./backtest.mjs";
 import { norm } from "./brackets.mjs";
 import { TopicRegistry } from "./topics.mjs";
 import { getCachedIndiaTrends, matchOpportunityTrend } from "./xtrends.mjs";
-import { loadBcgMdps, matchMdpsToOpportunities, bestMdpsFor } from "./pitch.mjs";
+import { loadBcgMdps, matchMdpsToOpportunities, bestMdpsFor, profileBacks } from "./pitch.mjs";
 
 // Matches judged before this moment (18 Nov 2026, 12:56 PM IST) used the older, looser matching rule; see topicMatchCandidates and cfg.topicMatch.rematchBefore.
 const REMATCH_BEFORE = "2026-11-18T12:56:00+05:30";
@@ -448,7 +448,7 @@ export class Analytics {
     const stories = hits.slice(0, 30).map((i) => ({ title: i.title, summary: i.summary }));
     const fromQuery = detectPracticeArea(null, query);
     const practice = fromQuery !== DEFAULT_PRACTICE ? fromQuery : detectPracticeArea(null, stories.slice(0, 15).map((s) => s.title).join(" "));
-    const partners = bestMdpsFor(loadBcgMdps(), { sector: practice === DEFAULT_PRACTICE ? "" : practice, topic: query, angle: query, stories }, { min: 35, limit: 5 });
+    const partners = bestMdpsFor(loadBcgMdps(), { sector: practice === DEFAULT_PRACTICE ? "" : practice, topic: query, angle: query, stories }, { min: 35, limit: 8 }).filter((p) => p.exact).slice(0, 5); // exact fits only
     return { q: query, practice: practice === DEFAULT_PRACTICE ? null : practice, storiesFound: hits.length, examples: stories.slice(0, 3).map((s) => s.title), partners };
   }
 
@@ -677,13 +677,18 @@ export class Analytics {
     if (companyId === "bcg") {
       const mdps = loadBcgMdps();
       if (mdps.length) for (const cl of eventClusters) for (const ang of cl.mdpAngles || []) {
+        const ctx = { sector: ang.practice, topic: name, angle: `${ang.title || ""} ${ang.thesis || ""} ${(ang.boardroomQuestions || []).join(" ")}`, why: ang.pitch || "", stories: cl.stories };
         const chosen = ang.aiMdpId && mdps.find((p) => String(p.id) === String(ang.aiMdpId));
-        if (chosen) { // picked by the AI from the event's meaning (when its angle was written)
+        ang.mdp = null; ang.mdpAlt = null;
+        if (chosen && profileBacks(chosen, ctx)) { // picked by the AI from the event's meaning AND backed by the partner's own profile
           ang.mdp = { id: chosen.id, name: chosen.name, designation: chosen.designation || "", practice: chosen.primarySector || chosen.practiceArea || "", reason: ang.aiMdpWhy || `Leads BCG's ${chosen.primarySector || "related"} practice.`, exact: true, byAi: true };
           ang.mdpAlt = null; continue;
         }
+        if (ang.aiMdpId || ang.aiWritten) continue; // the AI judged this event (no sure pick, or not backed by the profile): show no name
         const picks = bestMdpsFor(mdps, { sector: ang.practice, topic: name, angle: `${ang.title || ""} ${ang.thesis || ""} ${(ang.boardroomQuestions || []).join(" ")}`, why: ang.pitch || "", stories: cl.stories });
-        ang.mdp = picks[0] || null; ang.mdpAlt = picks[1] || null;
+        // Without an AI judgement: only an exact match (the partner's own specialty is in the story), never a guess or an "A or B".
+        ang.mdp = picks[0] && picks[0].exact && !(picks[0].tied?.length > 1) ? picks[0] : null;
+        ang.mdpAlt = ang.mdp && picks[1]?.exact ? picks[1] : null;
       }
     }
 

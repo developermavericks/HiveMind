@@ -342,3 +342,11 @@ export function bestMdpsFor(mdps, { sector = "", topic = "", angle = "", why = "
   if (picks[0] && tied.length > 1) picks[0].tied = tied;
   return picks;
 }
+
+// Does this partner's own profile back a pick for this event? Yes when their practice is the event's practice (or one they also cover)
+// or their specialties/keywords appear in the event. Used to confirm an AI pick: both must agree, or no name is shown.
+export function profileBacks(mdp, { sector = "", topic = "", angle = "", why = "", stories = [] } = {}) {
+  const storyText = (stories || []).slice(0, 30).map((s) => `${s.title || ""} ${s.summary || ""}`).join(" ");
+  const fit = scoreMdpFit(mdp, { sector, label: { name: topic }, angle: `${angle} ${storyText}`, why, stories });
+  return /Primary Practice match|Cross-practice relevance|Theme match|Keywords matched/.test(fit.why) && fit.fitScore >= 40;
+}
