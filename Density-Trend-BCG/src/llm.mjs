@@ -415,7 +415,8 @@ Write ONE angle per event that a Managing Director could publish in a business n
 - audience: who should read it (max 12 words).
 - author: the id of the ONE BCG partner from the PARTNERS list who is the best author for this piece, judged on what the event is really about (its business meaning, not only shared words) against each partner's practice and specialties. Use only an id from the list. Leave it empty if nobody fits.
 Choose a partner ONLY when the event is a business, economic, policy or industry matter that a BCG partner could credibly write about for CEOs and boards.
-Leave the author EMPTY for: crime; family, inheritance or property disputes between private persons; court cases about individuals; accidents; local civic news; sports; entertainment; celebrity news.
+Leave the author EMPTY for: crime; violence; terrorism and police arrests; hostage situations; war or conflict casualties; election rallies, campaigns and poll violence; family, inheritance or property disputes between private persons; court cases about individuals; accidents; local civic news; sports; entertainment; celebrity news.
+A conflict or security event gets a partner ONLY when the story itself is about its business or economic impact (for example an attack on an oil refinery that affects energy supply); "it is a risk" is not a reason on its own.
 Never pick a partner because of one loosely related word (a family "property" dispute is not private equity; a "fuel price" story is not infrastructure). The event's core business subject must match the partner's practice or specialties.
 - author_why: 1 sentence: why this partner fits this specific event (refer to their practice or specialty).
 Use only facts in the stories. Do not invent numbers, names or quotes. Plain, professional English.
@@ -439,7 +440,8 @@ You get the PARTNERS list (id | name | practice | specialties) and numbered news
 For each event choose the ONE partner who is the best author, judged on what the event is really about (its business meaning, not only shared words) against each partner's practice and specialties.
 - author: the partner's id from the list (only ids from the list). Leave it empty if nobody fits.
 Choose a partner ONLY when the event is a business, economic, policy or industry matter that a BCG partner could credibly write about for CEOs and boards.
-Leave the author EMPTY for: crime; family, inheritance or property disputes between private persons; court cases about individuals; accidents; local civic news; sports; entertainment; celebrity news.
+Leave the author EMPTY for: crime; violence; terrorism and police arrests; hostage situations; war or conflict casualties; election rallies, campaigns and poll violence; family, inheritance or property disputes between private persons; court cases about individuals; accidents; local civic news; sports; entertainment; celebrity news.
+A conflict or security event gets a partner ONLY when the story itself is about its business or economic impact (for example an attack on an oil refinery that affects energy supply); "it is a risk" is not a reason on its own.
 Never pick a partner because of one loosely related word (a family "property" dispute is not private equity; a "fuel price" story is not infrastructure). The event's core business subject must match the partner's practice or specialties.
 - author_why: 1 sentence: why this partner fits this specific event (refer to their practice or specialty).
 Return every event exactly once. Call the record_partners tool exactly once.`;
